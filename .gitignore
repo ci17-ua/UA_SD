@@ -16,3 +16,12 @@ riego-*.txt
 .factorypath
 
 .vscode/
+# El API key de OpenWeather de cada PC (WM_W)
+WM_W/config/apikey.txt
+WM_W/config/*.tmp
+
+# Ficheros de auditoria
+*.jsonl
+
+# Dependencias de Node (Front)
+node_modules/

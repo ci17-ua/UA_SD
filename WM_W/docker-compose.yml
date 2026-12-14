@@ -1,0 +1,25 @@
+# =========================================================
+# PC 1 DEL LABORATORIO: WM_W (OFICINA METEOROLOGICA). LOS OPERARIOS (WM_FO) SE LANZAN DESDE SU CARPETA EN ESTE MISMO PC
+# Se lanza desde esta carpeta (WM_W). La direccion de API_Central va en el fichero .env
+#   docker compose run --rm --build wm-w      (con el menu en esta terminal)
+#   docker compose up -d --build              (en segundo plano; para el menu: docker attach wm-w,
+#                                              salir sin pararlo con Ctrl+P y despues Ctrl+Q)
+# Las ciudades estan en config/ciudades.txt (ID=Ciudad,PAIS). Se pueden cambiar con WM_W en marcha,
+# desde su menu o editando el fichero: se vuelve a leer en la siguiente consulta
+# El API key de OpenWeather va en config/apikey.txt (no se sube a GitHub) o se pone desde el menu
+# =========================================================
+
+services:
+  wm-w:
+    build: .
+    image: wm-w
+    container_name: wm-w
+    environment:
+      API_CENTRAL_URL: ${API_CENTRAL_URL:?Falta API_CENTRAL_URL en el fichero .env}
+      API_CENTRAL_CLAVE: ${API_CENTRAL_CLAVE:-}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
+      WM_W_INTERVALO: ${WM_W_INTERVALO:-4}
+    volumes:
+      - ./config:/app/config        # ciudades.txt y apikey.txt de este PC
+    stdin_open: true                # menu por teclado
+    tty: true

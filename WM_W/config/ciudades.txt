@@ -1,0 +1,6 @@
+# CIUDAD DE CADA ESTACION (ID=Ciudad,PAIS). SE PUEDE EDITAR CON WM_W EN MARCHA
+# Para la demostracion: Yakutsk,RU (bajo cero), London,GB o Bergen,NO (suele llover)
+WS-01=Alicante,ES
+WS-02=Madrid,ES
+WS-03=Valencia,ES
+WS-04=Murcia,ES
