@@ -204,11 +204,24 @@ public class WM_FO{
     }
 
     //------------------------------------------------------------------------------------------------------------------------------------
-    //MENU (SIN FICHERO)
+    //RUTA DE UN FICHERO ESCRITA POR TECLADO: SIN ESPACIOS ALREDEDOR Y SIN COMILLAS
+    //("Copiar como ruta" DE WINDOWS LA COPIA ENTRE COMILLAS)
+    public static String limpiarRuta(String ruta){
+        ruta = ruta.trim();
+        if(ruta.length() >= 2 && ruta.startsWith("\"") && ruta.endsWith("\"")){
+            ruta = ruta.substring(1, ruta.length() - 1).trim();
+        }
+        return ruta;
+    }
+
+    //------------------------------------------------------------------------------------------------------------------------------------
+    //MENU: RIEGOS UNO A UNO O UN FICHERO ENTERO, SIN TENER QUE ELEGIR MODO AL LANZAR EL FO
+    //MIENTRAS SE EJECUTA UN FICHERO EL MENU ESPERA: EL FO SIGUE UNA SOLA PETICION A LA VEZ
     public static void menu(BufferedReader buffer){
         String opcion;
         String id_estacion;
         String texto;
+        String ruta;
         int duracion;
 
         try{
@@ -216,8 +229,9 @@ public class WM_FO{
                 System.out.println();
                 System.out.println("----- OPERARIO " + id_operario + " -----");
                 System.out.println("1. PEDIR UN RIEGO");
-                System.out.println("2. VER ESTACIONES");
-                System.out.println("3. SALIR");
+                System.out.println("2. EJECUTAR UN FICHERO DE PETICIONES");
+                System.out.println("3. VER ESTACIONES");
+                System.out.println("4. SALIR");
                 System.out.println("OPCION: ");
 
                 opcion = buffer.readLine();
@@ -256,10 +270,27 @@ public class WM_FO{
                     break;
 
                     case "2":
-                        verEstaciones();
+                        //EN DOCKER, LA CARPETA peticiones DEL PC ESTA MONTADA EN /peticiones
+                        System.out.println("RUTA DEL FICHERO (EN DOCKER: /peticiones/<fichero>): ");
+                        ruta = buffer.readLine();
+                        if(ruta == null){
+                            return;
+                        }
+
+                        ruta = limpiarRuta(ruta);
+                        if(ruta.isEmpty()){
+                            System.out.println("LA RUTA NO PUEDE ESTAR VACIA!!");
+                            break;
+                        }
+
+                        procesarFichero(ruta);
                     break;
 
                     case "3":
+                        verEstaciones();
+                    break;
+
+                    case "4":
                         return;
 
                     default:
@@ -272,9 +303,11 @@ public class WM_FO{
     }
 
     //------------------------------------------------------------------------------------------------------------------------------------
-    //MODO FICHERO (PRUEBA BASE, SIN INTERACCION): UNA LINEA ID_ESTACION#DURACION POR PETICION
+    //FICHERO DE PETICIONES: UNA LINEA ID_ESTACION#DURACION POR PETICION
     //SE PIDE LA PRIMERA, SE ESPERA A QUE TERMINE (BIEN O MAL), SE ESPERAN 4 SEGUNDOS Y SE PASA A LA SIGUIENTE
+    //SE USA DESDE EL MENU (OPCION 2) Y AL ARRANCAR, SI EL FICHERO LLEGA COMO ARGUMENTO (PRUEBA BASE, SIN INTERACCION)
     public static void procesarFichero(String ruta){
+        System.out.println("EJECUTANDO EL FICHERO DE PETICIONES " + ruta);
         String linea;
         String[] split;
         int duracion;
@@ -346,10 +379,10 @@ public class WM_FO{
     public static void main(String args[]){
 
         //--------------------------------------------------------------------------------------------------------------------------------
-        //VALIDAR ARGUMENTOS: 3 CON MENU, 4 SI SE PASA EL FICHERO DE PETICIONES (SIN MENU)
+        //VALIDAR ARGUMENTOS: 3, O 4 SI SE PASA UN FICHERO DE PETICIONES PARA EJECUTARLO NADA MAS ARRANCAR
         if(args.length != 3 && args.length != 4){
             System.err.println("ARGUMENTOS INCORRECTOS!!");
-            System.err.println("USO: /IP_kafka /puerto_kafka /ID_operario [/fichero_peticiones (sin menu)]");
+            System.err.println("USO: /IP_kafka /puerto_kafka /ID_operario [/fichero_peticiones (se ejecuta al arrancar y despues sale el menu)]");
             System.exit(1);
         }
 
@@ -374,10 +407,10 @@ public class WM_FO{
             System.exit(1);
         }
 
-        //FICHERO DE PETICIONES (NULL: MENU)
+        //FICHERO DE PETICIONES PARA EJECUTAR AL ARRANCAR (NULL: DIRECTAMENTE AL MENU)
         String fichero = null;
         if(args.length == 4){
-            fichero = args[3];
+            fichero = limpiarRuta(args[3]);
         }
 
         System.out.println("Kafka se encuentra en: " + args[0] + ":" + puerto_kafka);
@@ -414,12 +447,12 @@ public class WM_FO{
         System.out.println("CONECTADO A KAFKA!!");
 
         //--------------------------------------------------------------------------------------------------------------------------------
-        //CON FICHERO SE PROCESA SIN MENU; SIN FICHERO, MENU
+        //SI HA LLEGADO UN FICHERO, SE EJECUTA PRIMERO. DESPUES, SIEMPRE EL MENU
+        //SIN TECLADO (DOCKER SIN -it, COMO LOS 20 OPERARIOS DEL COMPOSE) EL MENU LEE NULL Y EL FO SE CIERRA, COMO ANTES
         if(fichero != null){
             procesarFichero(fichero);
-        }else{
-            menu(new BufferedReader(new InputStreamReader(System.in)));
         }
+        menu(new BufferedReader(new InputStreamReader(System.in)));
 
         cerrar();
         System.exit(0);
