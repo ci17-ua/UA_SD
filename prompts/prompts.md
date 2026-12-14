@@ -167,3 +167,14 @@
 - ¿Cómo lanzamos 20 estaciones y 20 operarios a la vez para probar la escalabilidad?
 - ¿Qué apartados debería tener la memoria según lo que pide el enunciado? Revisa nuestro borrador para que se explique bien.
 - ¿Cómo explicarías la práctica a alguien que no la conoce? Queremos prepararla para presentarla.
+---
+
+# Release 2
+
+## 14. API_Central, WM_W y Front (Osama)
+- Te paso los materiales de UACloud y el reparto de tareas de la Release 2. Soy la persona 2: API_Central, WM_W, Front, colecciones de Postman y memoria. Ayúdame a hacerlo sobre nuestro repositorio, respetando el diseño de la base de datos compartida de `docs/DB.md`.
+- Para API_Central: un API REST en Java con el servidor HTTP de Java (como el panel de Central) que solo lea el estado de la BD (estaciones, riegos, operarios, clima, auditoría) sin devolver nunca el token ni la clave, y que reciba las alertas de WM_W. Que solo audite los cambios y que siga viva aunque falle la BD.
+- Para WM_W: consultar OpenWeather cada 4 segundos, avisar a API_Central solo cuando cambie la alerta (bajo cero o lluvia) y poder cambiar las ciudades en marcha desde un menú o editando un fichero. ¿Qué pasa si se cae OpenWeather o API_Central? ¿Cuántas ciudades caben en el plan gratuito?
+- Para el Front: una página en Node.js sin dependencias que pida el estado cada segundo, con los mismos colores que el panel de Central, y que avise si API_Central no responde.
+- Prepárame la colección de Postman de API_Central y la documentación de la API, y añade API_Central y el Front al compose de la nube y al CI.
+- ¿Cómo probamos todo sin tener todavía Central ni el Registry de la Release 2? (Con `docs/bd/datos_prueba.sql` y un OpenWeather simulado.)
