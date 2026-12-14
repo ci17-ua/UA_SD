@@ -1,0 +1,714 @@
+{
+  "info": {
+    "name": "WaterManagement · API_Central",
+    "_postman_id": "8c0f5a7e-3b2d-4f61-9a3e-2d7c1b5e9f10",
+    "description": "API REST de API_Central (Release 2). Consultas del estado de WM_Central y notificaciones de WM_W. Documentación: docs/API_Central.md",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Consultas (Front)",
+      "item": [
+        {
+          "name": "Estado completo (lo que pide el Front)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/estado?desde=0",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "estado"
+              ],
+              "query": [
+                {
+                  "key": "desde",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Todo junto: sistema, estaciones, riegos, operarios, clima, mensajes y auditoría. Con desde=N solo trae la auditoría posterior al evento N."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Estado de los módulos",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/sistema",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "sistema"
+              ]
+            },
+            "description": "Si WM_Central y WM_W siguen vivos (por su latido en la BD) y si OpenWeather responde."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Todas las estaciones",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/estaciones",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "estaciones"
+              ]
+            },
+            "description": "Estado, registro, token (vigente o no, nunca el token), clave (si existe, nunca la clave), clima y riego de cada estación."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Una estación",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/estaciones/{{id_estacion}}",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "estaciones",
+                "{{id_estacion}}"
+              ]
+            },
+            "description": "Una estación. 404 si no está registrada."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200/404', () => pm.expect(pm.response.code).to.be.oneOf([200, 404]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Estación no registrada (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/estaciones/WS-NO-EXISTE",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "estaciones",
+                "WS-NO-EXISTE"
+              ]
+            },
+            "description": "Comprueba la respuesta de error."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 404', () => pm.expect(pm.response.code).to.be.oneOf([404]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Riegos en curso",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/riegos",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "riegos"
+              ]
+            },
+            "description": "Riegos en curso y reservados, con los segundos que llevan."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Operarios",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/operarios",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "operarios"
+              ]
+            },
+            "description": "Operarios de campo, su IP y el último mensaje que les envió Central."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Clima",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/clima",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "clima"
+              ]
+            },
+            "description": "Último clima de la ciudad de cada estación que vigila WM_W."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Alertas activas",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/alertas",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "alertas"
+              ]
+            },
+            "description": "Solo las estaciones con alerta de clima."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Auditoría",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/auditoria?desde=0&limite=20",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "auditoria"
+              ],
+              "query": [
+                {
+                  "key": "desde",
+                  "value": "0"
+                },
+                {
+                  "key": "limite",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Eventos de auditoría de WM_Central, WM_Registry y API_Central."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mensajes de estado y errores",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{api_central}}/api/mensajes",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "mensajes"
+              ]
+            },
+            "description": "Los textos que enseña el Front (ERROR / AVISO)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Notificaciones de WM_W",
+      "item": [
+        {
+          "name": "Enviar clima de una estación",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Clave-WMW",
+                "value": "{{clave_wmw}}",
+                "description": "Solo si API_Central se lanza con API_CENTRAL_CLAVE"
+              }
+            ],
+            "url": {
+              "raw": "{{api_central}}/api/clima/{{id_estacion}}",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "clima",
+                "{{id_estacion}}"
+              ]
+            },
+            "description": "Lo envía WM_W en cada consulta (cada 4 s). También es su latido.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ciudad\": \"Alicante,ES\",\n  \"temperatura\": 17.5,\n  \"condicion\": \"Clear\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Activar alerta (bajo cero)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Clave-WMW",
+                "value": "{{clave_wmw}}",
+                "description": "Solo si API_Central se lanza con API_CENTRAL_CLAVE"
+              }
+            ],
+            "url": {
+              "raw": "{{api_central}}/api/alertas",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "alertas"
+              ]
+            },
+            "description": "201 si la alerta es nueva, 200 si ya estaba. WM_Central lee la columna alerta y para la estación.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_estacion\": \"{{id_estacion}}\",\n  \"ciudad\": \"Yakutsk,RU\",\n  \"motivo\": \"BAJO_CERO\",\n  \"temperatura\": -30.2,\n  \"condicion\": \"Snow\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200/201', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Activar alerta (lluvia)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Clave-WMW",
+                "value": "{{clave_wmw}}",
+                "description": "Solo si API_Central se lanza con API_CENTRAL_CLAVE"
+              }
+            ],
+            "url": {
+              "raw": "{{api_central}}/api/alertas",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "alertas"
+              ]
+            },
+            "description": "Alerta por lluvia.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_estacion\": \"{{id_estacion}}\",\n  \"ciudad\": \"London,GB\",\n  \"motivo\": \"LLUVIA\",\n  \"temperatura\": 8.0,\n  \"condicion\": \"Rain\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200/201', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancelar alerta",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-Clave-WMW",
+                "value": "{{clave_wmw}}",
+                "description": "Solo si API_Central se lanza con API_CENTRAL_CLAVE"
+              }
+            ],
+            "url": {
+              "raw": "{{api_central}}/api/alertas/{{id_estacion}}",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "alertas",
+                "{{id_estacion}}"
+              ]
+            },
+            "description": "El clima vuelve a ser favorable: la estación se restaura. Si no había alerta responde 200 igualmente."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "OpenWeather no disponible",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Clave-WMW",
+                "value": "{{clave_wmw}}",
+                "description": "Solo si API_Central se lanza con API_CENTRAL_CLAVE"
+              }
+            ],
+            "url": {
+              "raw": "{{api_central}}/api/openweather",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "openweather"
+              ]
+            },
+            "description": "WM_W avisa de que no puede consultar OpenWeather. Se audita solo el cambio.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"ERROR\",\n  \"detalle\": \"Conexión con OpenWeather no disponible\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "OpenWeather disponible",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Clave-WMW",
+                "value": "{{clave_wmw}}",
+                "description": "Solo si API_Central se lanza con API_CENTRAL_CLAVE"
+              }
+            ],
+            "url": {
+              "raw": "{{api_central}}/api/openweather",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "openweather"
+              ]
+            },
+            "description": "OpenWeather vuelve a responder.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"estado\": \"OK\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Alerta con motivo no válido (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Clave-WMW",
+                "value": "{{clave_wmw}}",
+                "description": "Solo si API_Central se lanza con API_CENTRAL_CLAVE"
+              }
+            ],
+            "url": {
+              "raw": "{{api_central}}/api/alertas",
+              "host": [
+                "{{api_central}}"
+              ],
+              "path": [
+                "api",
+                "alertas"
+              ]
+            },
+            "description": "Comprueba la validación: motivo tiene que ser BAJO_CERO o LLUVIA.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"id_estacion\": \"{{id_estacion}}\",\n  \"ciudad\": \"Alicante,ES\",\n  \"motivo\": \"NIEVE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Responde 400', () => pm.expect(pm.response.code).to.be.oneOf([400]));",
+                  "pm.test('Responde JSON', () => pm.response.to.be.json);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "api_central",
+      "value": "http://localhost:8081"
+    },
+    {
+      "key": "id_estacion",
+      "value": "WS-01"
+    },
+    {
+      "key": "clave_wmw",
+      "value": ""
+    }
+  ]
+}
