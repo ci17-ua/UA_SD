@@ -1,4 +1,3 @@
-
 package com.watermanagement.central;
 
 import com.watermanagement.central.db.EsquemaBD;
@@ -23,6 +22,7 @@ public class Estacion{
     public boolean alertaClima;
     public boolean clavesRevocadas;
     public boolean errorCifrado;
+    public String motivoAlerta;    //BAJO_CERO O LLUVIA MIENTRAS HAY ALERTA DE CLIMA (LO LEE Hilo_Clima DE LA TABLA clima; NO SE GUARDA EN estaciones)
     public String ip;              //IP DESDE LA QUE SE AUTENTICO SU MONITOR POR ULTIMA VEZ (NULL SI NUNCA)
     public Riego riegoActual;
     public double litrosTotales;   //AGUA SUMINISTRADA EN LOS RIEGOS TERMINADOS (SE GUARDA EN LA BD: SOBREVIVE A LOS REINICIOS)
@@ -36,6 +36,7 @@ public class Estacion{
         this.alertaClima = false;
         this.clavesRevocadas = false;
         this.errorCifrado = false;
+        this.motivoAlerta = null;
         this.ip = null;
         this.riegoActual = null;
         this.litrosTotales = 0;
@@ -157,6 +158,50 @@ public class Estacion{
     }
 
     //--------------------------------------------------------------------------------------------------------------------------------
+    //ALERTA DE CLIMA (LA DETECTA Hilo_Clima EN LA TABLA clima, QUE ESCRIBE API_Central CON LO QUE LE ENVIA WM_W)
+    //ES INDEPENDIENTE DEL BLOQUEO: UNA ALERTA NO QUITA UN BLOQUEO NI UN BLOQUEO QUITA UNA ALERTA
+
+    //EMPIEZA UNA ALERTA. SI ESTA DISPONIBLE PASA A FUERA_DE_SERVICIO EN EL ACTO
+    //SI ESTA REGANDO NO CAMBIA: EL RIEGO TERMINA CON NORMALIDAD Y SU FIN LA DEJA FUERA_DE_SERVICIO (terminarRiego -> estadoLibre)
+    //SI ESTA EN FUGA O DESCONECTADA SE QUEDA COMO ESTA: PASA A FUERA_DE_SERVICIO AL RESOLVERSE LA FUGA O AL AUTENTICARSE
+    //TRUE: LA ALERTA ES NUEVA
+    //FALSE: YA LA TENIA
+    public synchronized boolean ponerAlertaClima(String motivo){
+        motivoAlerta = motivo;
+        if(alertaClima){
+            return false;
+        }
+        alertaClima = true;
+        if(estado == EstadoWS.DISPONIBLE){
+            estado = EstadoWS.FUERA_DE_SERVICIO;
+        }
+        return true;
+    }
+
+    //TERMINA LA ALERTA. SI ESTABA FUERA_DE_SERVICIO VUELVE A DISPONIBLE, SALVO QUE SIGA HABIENDO OTRO MOTIVO (BLOQUEO O CLAVES)
+    //TRUE: HABIA ALERTA Y SE HA QUITADO
+    //FALSE: NO HABIA ALERTA
+    public synchronized boolean quitarAlertaClima(){
+        if(!alertaClima){
+            return false;
+        }
+        alertaClima = false;
+        motivoAlerta = null;
+        if(estado == EstadoWS.FUERA_DE_SERVICIO){
+            estado = estadoLibre();
+        }
+        return true;
+    }
+
+    public synchronized boolean tieneAlertaClima(){
+        return alertaClima;
+    }
+
+    public synchronized String getMotivoAlerta(){
+        return motivoAlerta;
+    }
+
+    //--------------------------------------------------------------------------------------------------------------------------------
     //RIEGOS. EL ESTADO DE RIEGO (REGANDO) LO DECIDE EL ENGINE: SOLO CAMBIA CON INICIADO, DATOS Y FIN
 
     //PETICION: RESERVA LA ESTACION PARA UN RIEGO SI ESTA LIBRE (DISPONIBLE Y SIN OTRO RIEGO)
@@ -170,6 +215,16 @@ public class Estacion{
             case FUGA:
                 return "ESTACION_AVERIADA";
             case FUERA_DE_SERVICIO:
+                //EL MOTIVO CONCRETO, PARA QUE EL OPERARIO SEPA POR QUE NO PUEDE REGAR
+                if(bloqueada){
+                    return "ESTACION_FUERA_DE_SERVICIO";
+                }
+                if(alertaClima){
+                    return "ALERTA_DE_CLIMA";
+                }
+                if(clavesRevocadas){
+                    return "CLAVES_REVOCADAS";
+                }
                 return "ESTACION_FUERA_DE_SERVICIO";
             case REGANDO:
                 return "ESTACION_OCUPADA";

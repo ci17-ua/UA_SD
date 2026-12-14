@@ -108,6 +108,12 @@ public class WM_Central{
         latido.start();
 
         //--------------------------------------------------------------------------------------------------------------------------------
+        //HILO DEL CLIMA: CADA SEGUNDO MIRA EN LA BD LAS ALERTAS QUE HA ESCRITO API_Central (CON LO QUE LE ENVIA WM_W)
+        //Y PARA O RESTAURA LAS ESTACIONES AFECTADAS
+        Thread clima = new Hilo_Clima(registro, productor, dbmg);
+        clima.start();
+
+        //--------------------------------------------------------------------------------------------------------------------------------
         //ORDENES A UNA ESTACION O A TODAS (INICIAR RIEGO, BLOQUEAR Y ACTIVAR): LAS USAN EL PANEL WEB Y EL MENU
         Ordenes ordenes = new Ordenes(registro, dbmg, productor);
 

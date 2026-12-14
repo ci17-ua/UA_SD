@@ -23,6 +23,11 @@ public class WM_WS_E{
     //LA CAMBIAN LAS ORDENES BLOQUEAR Y ACTIVAR DE CENTRAL. CON TRUE LA ESTACION ESTA "FUERA DE SERVICIO"
     public static volatile boolean bloqueada = false;
 
+    //LAS CAMBIAN LAS ORDENES ALERTA_CLIMA Y FIN_ALERTA DE CENTRAL. CON ALERTA NO SE ADMITEN RIEGOS NUEVOS,
+    //PERO EL QUE ESTA EN MARCHA TERMINA CON NORMALIDAD. ES INDEPENDIENTE DEL BLOQUEO
+    public static volatile boolean alerta_clima = false;
+    public static volatile String motivo_alerta = null;
+
     //RIEGO EN MARCHA (NULL = VALVULA CERRADA). SOLO SE TOCA DENTRO DE LOS METODOS synchronized DE ESTA CLASE,
     //PORQUE LO USAN VARIOS HILOS: EL CONSUMIDOR DE ORDENES, EL HILO DEL RIEGO, EL MENU Y EL HILO DEL MONITOR
     public static Riego riego_actual = null;
@@ -70,6 +75,9 @@ public class WM_WS_E{
         }
         if(bloqueada){
             return "ESTACION_FUERA_DE_SERVICIO";
+        }
+        if(alerta_clima){
+            return "ALERTA_DE_CLIMA";
         }
         if(riego_actual != null){
             return "ESTACION_OCUPADA";
@@ -162,6 +170,33 @@ public class WM_WS_E{
         System.out.println("ESTACION ACTIVADA");
     }
 
+    //ALERTA_CLIMA (ORDEN DE CENTRAL): NO SE ADMITEN RIEGOS NUEVOS
+    //A DIFERENCIA DE BLOQUEAR, NO PARA EL RIEGO EN MARCHA: TERMINA CON NORMALIDAD Y DESPUES LA ESTACION QUEDA FUERA DE SERVICIO
+    public static synchronized void alertaClima(String motivo){
+        boolean nueva = !alerta_clima;
+        alerta_clima = true;
+        motivo_alerta = motivo;
+        if(!nueva){
+            //CENTRAL LA REPITE AL VOLVER A CONECTAR: NO HACE FALTA AVISAR OTRA VEZ
+            return;
+        }
+        if(riego_actual != null){
+            System.out.println("ALERTA DE CLIMA (" + motivo + "): EL RIEGO EN MARCHA TERMINA Y DESPUES LA ESTACION QUEDA FUERA DE SERVICIO");
+        }else{
+            System.out.println("ALERTA DE CLIMA (" + motivo + "): ESTACION FUERA DE SERVICIO");
+        }
+    }
+
+    //FIN_ALERTA (ORDEN DE CENTRAL): SE PUEDE VOLVER A REGAR (SI NO HAY OTRO MOTIVO, COMO UN BLOQUEO)
+    public static synchronized void finAlerta(){
+        if(!alerta_clima){
+            return;
+        }
+        alerta_clima = false;
+        motivo_alerta = null;
+        System.out.println("FIN DE LA ALERTA DE CLIMA: " + estado());
+    }
+
     //MENU: SIMULA O REPARA UNA AVERIA (FUGA). SI ESTABA REGANDO, PARA EN EL ACTO CON MOTIVO FUGA
     //EL MONITOR LO NOTA EN EL SIGUIENTE SALUD (KO) Y AVISA A CENTRAL
     public static synchronized void cambiarAveria(){
@@ -191,8 +226,15 @@ public class WM_WS_E{
             return "FUERA DE SERVICIO";
         }
         if(riego_actual != null){
-            return "REGANDO (" + riego_actual.segundosRegados + " DE " + riego_actual.duracionMaxima + " SEGUNDOS, "
-                   + numero(riego_actual.volumen) + " LITROS, " + riego_actual.idOperario + ")";
+            String texto = "REGANDO (" + riego_actual.segundosRegados + " DE " + riego_actual.duracionMaxima + " SEGUNDOS, "
+                           + numero(riego_actual.volumen) + " LITROS, " + riego_actual.idOperario + ")";
+            if(alerta_clima){
+                texto = texto + " - ALERTA DE CLIMA (" + motivo_alerta + "): AL TERMINAR QUEDA FUERA DE SERVICIO";
+            }
+            return texto;
+        }
+        if(alerta_clima){
+            return "FUERA DE SERVICIO (ALERTA DE CLIMA: " + motivo_alerta + ")";
         }
         return "DISPONIBLE";
     }
@@ -319,7 +361,7 @@ public class WM_WS_E{
     //RIEGO MANUAL: TAMBIEN PASA POR CENTRAL, QUE ES QUIEN DECIDE. SE PUBLICA UNA PETICION CON WS COMO OPERARIO
     //Y SE ESPERA HASTA 10 SEGUNDOS A QUE LLEGUE EL INICIAR (CENTRAL NO RESPONDE A LA ESTACION SI DENIEGA)
     public static void riegoManual(BufferedReader buffer) throws IOException{
-        //SIN MONITOR NO SE ADMITEN RIEGOS, NI SIQUIERA MANUALES. TAMPOCO AVERIADA, BLOQUEADA O YA REGANDO
+        //SIN MONITOR NO SE ADMITEN RIEGOS, NI SIQUIERA MANUALES. TAMPOCO AVERIADA, BLOQUEADA, CON ALERTA DE CLIMA O YA REGANDO
         String motivo = motivoNoRegar();
         if(motivo != null){
             System.out.println("NO SE PUEDE REGAR AHORA: " + motivo);

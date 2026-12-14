@@ -192,10 +192,9 @@ public class Hilo_Central extends Thread{
         Auditoria.registrar(split[1], ip, "AUTENTICACION_OK", Auditoria.INFO, e.getEstado().name());
         escribeSocket(socket_cliente, "OK");
 
-        //UN ENGINE REINICIADO NO RECUERDA QUE ESTABA BLOQUEADO (NO LEE LAS ORDENES ANTIGUAS): SE LE VUELVE A DECIR
-        if(e.estaBloqueada()){
-            reenviarBloqueo();
-        }
+        //UN ENGINE REINICIADO NO RECUERDA QUE ESTABA BLOQUEADO NI QUE HABIA ALERTA DE CLIMA (NO LEE LAS ORDENES ANTIGUAS):
+        //SE LE VUELVE A DECIR
+        reenviarOrdenes();
     }
 
     //--------------------------------------------------------------------------------------------------------------------------------
@@ -245,10 +244,8 @@ public class Hilo_Central extends Thread{
                         guardarEstado();
                         Auditoria.registrar(estacion.idEstacion, ip, "FUGA_RESUELTA", Auditoria.INFO, estacion.getEstado().name());
 
-                        //EL ENGINE PUEDE HABERSE REINICIADO: SI ESTA BLOQUEADA, SE LE VUELVE A DECIR
-                        if(estacion.estaBloqueada()){
-                            reenviarBloqueo();
-                        }
+                        //EL ENGINE PUEDE HABERSE REINICIADO: SI ESTA BLOQUEADA O CON ALERTA DE CLIMA, SE LE VUELVE A DECIR
+                        reenviarOrdenes();
                     }
                 break;
 
@@ -263,10 +260,17 @@ public class Hilo_Central extends Thread{
     }
 
     //--------------------------------------------------------------------------------------------------------------------------------
-    //BLOQUEAR#ID AL ENGINE DE ESTA ESTACION
-    public void reenviarBloqueo(){
-        if(productor.enviar("ordenes-ws", estacion.idEstacion, "BLOQUEAR#" + estacion.idEstacion)){
-            System.out.println("ORDEN BLOQUEAR REENVIADA A " + estacion.idEstacion + " (SIGUE FUERA DE SERVICIO)");
+    //LO QUE EL ENGINE TIENE QUE SABER Y PUEDE HABER OLVIDADO AL REINICIARSE:
+    //  - BLOQUEAR#ID SI ESTA BLOQUEADA
+    //  - ALERTA_CLIMA#ID#MOTIVO SI HAY ALERTA DE CLIMA
+    public void reenviarOrdenes(){
+        if(estacion.estaBloqueada()){
+            if(productor.enviar("ordenes-ws", estacion.idEstacion, "BLOQUEAR#" + estacion.idEstacion)){
+                System.out.println("ORDEN BLOQUEAR REENVIADA A " + estacion.idEstacion + " (SIGUE FUERA DE SERVICIO)");
+            }
+        }
+        if(estacion.tieneAlertaClima()){
+            Hilo_Clima.enviarAlerta(productor, estacion);
         }
     }
 

@@ -84,6 +84,18 @@ public class Hilo_Kafka_Engine extends Thread{
                             WM_WS_E.activar();
                         break;
 
+                        case "ALERTA_CLIMA":
+                            //ALERTA_CLIMA#ID_ESTACION#MOTIVO (BAJO_CERO O LLUVIA)
+                            System.out.println("ORDEN DE CENTRAL: ALERTA DE CLIMA (" + split[2] + ")");
+                            WM_WS_E.alertaClima(split[2]);
+                        break;
+
+                        case "FIN_ALERTA":
+                            //FIN_ALERTA#ID_ESTACION
+                            System.out.println("ORDEN DE CENTRAL: FIN DE LA ALERTA DE CLIMA");
+                            WM_WS_E.finAlerta();
+                        break;
+
                         default:
                             System.out.println("ORDEN DESCONOCIDA: " + cadena);
                     }

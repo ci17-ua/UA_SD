@@ -8,6 +8,7 @@ import com.watermanagement.central.*;
 //LO QUE CENTRAL LEE Y ESCRIBE EN LA BASE DE DATOS COMPARTIDA (TABLAS EXPLICADAS EN docs/DB.md)
 //LAS TABLAS LAS CREA EsquemaBD, LA MISMA CLASE QUE USAN WM_Registry Y API_Central
 //CENTRAL ESCRIBE: EL ESTADO DE LAS ESTACIONES, LOS RIEGOS EN CURSO, LOS OPERARIOS Y SUS CLAVES DE LA TABLA sistema
+//Y LEE LAS ALERTAS DE CLIMA DE LA TABLA clima
 //(LA AUDITORIA LA ESCRIBE LA CLASE Auditoria)
 //CADA METODO ABRE SU PROPIA CONEXION Y LA CIERRA AL TERMINAR (try-with-resources): ASI LA PUEDEN USAR VARIOS HILOS A LA VEZ
 //LOS VALORES SIEMPRE VAN EN UN PreparedStatement, NUNCA PEGADOS AL TEXTO DE LA CONSULTA
@@ -197,6 +198,38 @@ public class DatabaseManager{
             ps.setString(2, id);
             ps.executeUpdate();
         }
+    }
+
+    //------------------------------------------------------------------------------------------------------------------------------------
+    //TABLA clima: LA ESCRIBE API_Central CON LO QUE LE ENVIA WM_W. CENTRAL SOLO LA LEE (CADA SEGUNDO, DESDE Hilo_Clima)
+
+    //EL CLIMA DE UNA ESTACION QUE LE IMPORTA A CENTRAL: SI HAY ALERTA, POR QUE Y EN QUE CIUDAD
+    public static class Clima{
+        public boolean alerta;
+        public String motivo;   //BAJO_CERO O LLUVIA (NULL SIN ALERTA)
+        public String ciudad;
+
+        public Clima(boolean alerta, String motivo, String ciudad){
+            this.alerta = alerta;
+            this.motivo = motivo;
+            this.ciudad = ciudad;
+        }
+    }
+
+    //ID_ESTACION -> SU CLIMA. UNA ESTACION SIN FILA EN clima NO TIENE ALERTA
+    //(PUEDE HABER FILAS DE ESTACIONES QUE TODAVIA NO SE HAN DADO DE ALTA: WM_W YA VIGILA SU CIUDAD)
+    public Map<String, Clima> leerClima() throws SQLException{
+        Map<String, Clima> clima = new HashMap<>();
+        String consulta = "SELECT id_estacion, alerta, motivo_alerta, ciudad FROM clima";
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement(consulta);
+            ResultSet rs = ps.executeQuery()){
+            while(rs.next()){
+                clima.put(rs.getString("id_estacion"),
+                          new Clima(rs.getInt("alerta") == 1, rs.getString("motivo_alerta"), rs.getString("ciudad")));
+            }
+        }
+        return clima;
     }
 
     //------------------------------------------------------------------------------------------------------------------------------------
