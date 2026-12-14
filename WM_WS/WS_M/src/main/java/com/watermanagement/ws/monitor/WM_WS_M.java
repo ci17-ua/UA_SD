@@ -141,9 +141,9 @@ public class WM_WS_M{
                 }
 
             }catch(UnknownHostException e){
-                System.err.println("EL NOMBRE DEL HOST NO EXISTE!!");
-                System.err.println("Error: " + e.toString());
-                System.exit(1);
+                //EL NOMBRE NO SE PUEDE RESOLVER TODAVIA (POR EJEMPLO, EL CONTENEDOR DE CENTRAL AUN NO HA ARRANCADO O SE ESTA REINICIANDO)
+                //NO SE TERMINA: SE REINTENTA COMO CUALQUIER OTRO FALLO DE CONEXION
+                System.err.println("NO SE ENCUENTRA EL HOST " + args[1] + " (PUEDE QUE TODAVIA NO ESTE ARRANCADO)");
             }catch(IOException e){
                 System.err.println("IMPOSIBLE CONECTAR CON WM_CENTRAL!!");
                 System.err.println("Error: " + e.toString());

@@ -94,9 +94,9 @@ public class Hilo_Monitor extends Thread{
                 }
 
             }catch(UnknownHostException e){
-                System.err.println("EL NOMBRE DEL HOST NO EXISTE!!");
-                System.err.println("Error: " + e.toString());
-                System.exit(1);
+                //EL NOMBRE NO SE PUEDE RESOLVER TODAVIA (POR EJEMPLO, EL CONTENEDOR DEL MONITOR AUN NO HA ARRANCADO O SE ESTA REINICIANDO)
+                //NO SE TERMINA: SE REINTENTA COMO CUALQUIER OTRO FALLO DE CONEXION
+                System.err.println("NO SE ENCUENTRA EL HOST " + ip_monitor + " (PUEDE QUE TODAVIA NO ESTE ARRANCADO)");
             }catch(SocketTimeoutException e){
                 if(WM_WS_E.sin_monitor){
                     //SE HA CONECTADO PERO EL MONITOR NO LE HA CONTESTADO: EL MONITOR ATIENDE A UN SOLO MOTOR A LA VEZ
