@@ -1,5 +1,5 @@
 # CI/CD DE WATERMANAGEMENT
-#  - CI: CON CADA PUSH SE COMPILAN LOS CUATRO MODULOS CON MAVEN. SI ALGUNO NO COMPILA, LA ACCION FALLA Y NO SE DESPLIEGA
+#  - CI: CON CADA PUSH SE COMPILAN LOS MODULOS JAVA CON MAVEN (Y SE COMPRUEBA EL FRONT). SI ALGUNO NO COMPILA, LA ACCION FALLA Y NO SE DESPLIEGA
 #  - CD: SI TODO COMPILA Y EL PUSH ES A main, SE ENTRA POR SSH EN LA INSTANCIA EC2 Y SE RELANZA CENTRAL
 #        (git pull + docker compose up -d --build EN WM_Central)
 # EL LEARNER LAB SE APAGA AL TERMINAR CADA SESION: SI LA INSTANCIA ESTA PARADA, EL DESPLIEGUE FALLA.
@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        modulo: [WM_Central, WM_WS/WS_M, WM_WS/WS_E, WM_FO]
+        modulo: [WM_Central, WM_WS/WS_M, WM_WS/WS_E, WM_FO, API_Central, WM_W]
     defaults:
       run:
         working-directory: ${{ matrix.modulo }}
@@ -52,10 +52,28 @@ jobs:
         run: mvn -B clean package
 
   #----------------------------------------------------------------------------------------------------------------------
-  #CD: SOLO SI HAN COMPILADO LOS CUATRO Y ES UN PUSH (O UN LANZAMIENTO A MANO) EN main
+  #FRONT: NO SE COMPILA, PERO SE COMPRUEBA QUE EL JAVASCRIPT DEL SERVIDOR NO TIENE ERRORES DE SINTAXIS
+  comprobar-front:
+    name: Comprobar WM_Front
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: WM_Front
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v5
+      - name: Instalar Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Comprobar la sintaxis
+        run: node --check servidor.js
+
+  #----------------------------------------------------------------------------------------------------------------------
+  #CD: SOLO SI HA COMPILADO TODO Y ES UN PUSH (O UN LANZAMIENTO A MANO) EN main
   desplegar:
     name: Desplegar Central en AWS
-    needs: compilar
+    needs: [compilar, comprobar-front]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -92,3 +110,12 @@ jobs:
         run: |
           curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://$EC2_HOST:8080"
           echo "PANEL DE CENTRAL FUNCIONANDO EN http://$EC2_HOST:8080"
+
+      #API_Central Y EL FRONT TAMBIEN TIENEN QUE RESPONDER
+      - name: Comprobar API_Central y el Front
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://$EC2_HOST:8081/api/sistema"
+          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://$EC2_HOST:3000"
+          echo "API_Central EN http://$EC2_HOST:8081 Y FRONT EN http://$EC2_HOST:3000"
