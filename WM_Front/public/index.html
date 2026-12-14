@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WaterManagement · Panel público</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* PANEL PUBLICO (FRONT): EL ESTADO DE TODA LA RED, SACADO DE API_Central CADA SEGUNDO. SOLO CONSULTA, NO DA ORDENES
+     MISMOS COLORES QUE EL PANEL DE CENTRAL: DISPONIBLE VERDE, REGANDO VERDE PARPADEANDO, FUGA ROJO,
+     FUERA DE SERVICIO NARANJA Y DESCONECTADA GRIS */
+  :root{
+    --fondo:#EEF2EF;
+    --superficie:#FFFFFF;
+    --tinta:#123548;
+    --tenue:#56676A;
+    --linea:#D3DCD8;
+    --agua:#1F6FA8;
+
+    --disponible:#2F8F46;
+    --regando:#2F8F46;
+    --regando-oscuro:#1E5E2E;
+    --fuga:#C0392B;
+    --fuera:#F08A0B;
+    --desconectada:#6F7B77;
+
+    --aviso-fondo:#FFF3E0;
+    --error-fondo:#FDECEA;
+
+    --letra:"Barlow", system-ui, "Segoe UI", Roboto, sans-serif;
+    --letra-estrecha:"Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--fondo);color:var(--tinta);font-family:var(--letra);font-size:16px;line-height:1.45}
+  h2{margin:0;font-family:var(--letra-estrecha);font-weight:600;font-size:22px}
+  .num{font-variant-numeric:tabular-nums}
+  .tenue{color:var(--tenue)}
+
+  /* ---------- CABECERA: QUE MODULOS ESTAN VIVOS ---------- */
+  .cabecera{
+    background:var(--tinta);color:#fff;
+    display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+    gap:10px 24px;padding:14px 24px;
+  }
+  .marca{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+  .marca h1{margin:0;font-family:var(--letra-estrecha);font-weight:700;font-size:30px;letter-spacing:.01em}
+  .marca p{margin:0;color:#B9CCD6}
+  .servicios{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0;list-style:none;font-size:15px;color:#DCE7EC}
+  .servicios li{display:flex;align-items:center;gap:7px}
+  .punto{width:11px;height:11px;border-radius:50%;flex:none;background:#8A9A95}
+  .ok .punto{background:#7CCB8A}
+  .mal .punto{background:#FF7A6B}
+  .mal{color:#FFD2CC;font-weight:600}
+  .duda .punto{background:#F6C26B}
+
+  main{padding:16px 24px 32px;display:grid;gap:16px}
+
+  /* ---------- MENSAJES DE ESTADO Y ERRORES ---------- */
+  .mensajes{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+  .mensajes li{
+    background:var(--superficie);border:1px solid var(--linea);border-left:6px solid var(--agua);
+    padding:8px 14px;display:flex;gap:12px;align-items:baseline;
+  }
+  .mensajes li.ERROR{border-left-color:var(--fuga);background:var(--error-fondo)}
+  .mensajes li.AVISO{border-left-color:var(--fuera);background:var(--aviso-fondo)}
+  .mensajes .etiqueta{font-family:var(--letra-estrecha);font-weight:700;font-size:15px;min-width:64px}
+  .mensajes li.ERROR .etiqueta{color:var(--fuga)}
+  .mensajes li.AVISO .etiqueta{color:#A15C00}
+  .todo-bien{color:var(--tenue);margin:0}
+
+  /* ---------- RESUMEN ---------- */
+  .resumen{
+    background:var(--superficie);border:1px solid var(--linea);
+    display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px 32px;padding:12px 16px;
+  }
+  .cuentas{display:flex;flex-wrap:wrap;gap:6px 20px;margin:0;padding:0;list-style:none;font-size:15px;color:var(--tenue)}
+  .cuentas li{display:flex;align-items:center;gap:7px}
+  .cuentas b{color:var(--tinta);font-weight:600}
+  .muestra{width:12px;height:12px;border-radius:2px;flex:none}
+  .totales{display:flex;gap:28px}
+  .cifra{font-family:var(--letra-estrecha);font-weight:700;font-size:28px;margin-right:6px}
+  .cifra-texto{font-size:13px;color:var(--tenue)}
+
+  /* ---------- BLOQUES Y TABLAS ---------- */
+  .bloque{background:var(--superficie);border:1px solid var(--linea);min-width:0}
+  .bloque-cabecera{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:12px 16px;border-bottom:1px solid var(--linea)}
+  .bloque-cabecera span{font-size:14px;color:var(--tenue)}
+  .desplazable{overflow-x:auto}
+  table{border-collapse:collapse;width:100%}
+  th{
+    text-align:left;font-size:13px;font-weight:600;color:var(--tenue);
+    text-transform:uppercase;letter-spacing:.04em;padding:8px 12px;border-bottom:1px solid var(--linea);white-space:nowrap;
+  }
+  td{padding:8px 12px;border-bottom:1px solid var(--linea);vertical-align:top}
+  tr:last-child td{border-bottom:none}
+  .id{font-family:var(--letra-estrecha);font-weight:700;font-size:18px;white-space:nowrap}
+  .vacio{padding:20px 16px;color:var(--tenue);margin:0}
+  .dos-columnas{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}
+
+  td.estado{text-align:center;font-weight:600;color:#fff;min-width:150px;white-space:nowrap}
+  .estado-DISPONIBLE{background:var(--disponible)}
+  .estado-REGANDO{background:var(--regando);animation:parpadeo 1s steps(1, end) infinite}
+  @keyframes parpadeo{50%{background:var(--regando-oscuro)}}
+  .estado-FUGA{background:var(--fuga)}
+  td.estado-FUERA_DE_SERVICIO{background:var(--fuera);color:var(--tinta)}
+  .estado-DESCONECTADA{background:var(--desconectada)}
+  @media (prefers-reduced-motion: reduce){.estado-REGANDO{animation:none}}
+
+  /* PEQUEÑAS ETIQUETAS: TOKEN, CLAVE, ALERTA... */
+  .chip{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
+  .chip.bien{color:var(--disponible)}
+  .chip.mal{color:var(--fuga)}
+  .chip.aviso{color:#A15C00}
+  .chip.neutro{color:var(--tenue)}
+  .linea2{display:block;font-size:13px;color:var(--tenue);white-space:nowrap}
+  .motivos{margin:4px 0 0;padding:0;list-style:none;font-size:13px;color:#7A4300}
+
+  .barra{height:6px;background:var(--linea);border-radius:3px;margin-top:4px;overflow:hidden;min-width:90px}
+  .barra i{display:block;height:100%;background:var(--agua)}
+
+  /* ---------- AUDITORIA: COMO LA ACTIVIDAD DEL PANEL DE CENTRAL ---------- */
+  .auditoria{
+    background:#0F2A3A;color:#D7E3E8;margin:0;padding:10px 16px;
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;
+    max-height:340px;overflow-y:auto;list-style:none;
+  }
+  .auditoria li{padding:2px 0;white-space:pre-wrap;word-break:break-word}
+  .auditoria .hora{color:#8FB3C4}
+  .auditoria .AVISO{color:#FFD08A}
+  .auditoria .ERROR{color:#FF9B8F}
+
+  /* SIN API_Central: SE ENSEÑA LO ULTIMO QUE SE SUPO, ATENUADO */
+  .sin-api main > :not(#bloque-mensajes){opacity:.45}
+
+  @media (max-width:640px){
+    main{padding:12px}
+    .cabecera{padding:12px}
+    .dos-columnas{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+
+<header class="cabecera">
+  <div class="marca">
+    <h1>WaterManagement</h1>
+    <p>Panel público de la red de riego</p>
+  </div>
+  <ul class="servicios" aria-live="polite" aria-label="Estado de los módulos">
+    <li id="srv-api"><span class="punto" aria-hidden="true"></span><span>API_Central…</span></li>
+    <li id="srv-central"><span class="punto" aria-hidden="true"></span><span>WM_Central</span></li>
+    <li id="srv-wmw"><span class="punto" aria-hidden="true"></span><span>WM_W</span></li>
+    <li id="srv-ow"><span class="punto" aria-hidden="true"></span><span>OpenWeather</span></li>
+  </ul>
+</header>
+
+<main>
+  <section id="bloque-mensajes" aria-label="Mensajes de estado y errores">
+    <ul class="mensajes" id="mensajes" aria-live="polite"></ul>
+  </section>
+
+  <section class="resumen" aria-label="Resumen">
+    <ul class="cuentas" id="cuentas"></ul>
+    <div class="totales">
+      <div><span class="cifra num" id="caudal-total">0,00</span><span class="cifra-texto">L/min ahora</span></div>
+      <div><span class="cifra num" id="litros-total">0,00</span><span class="cifra-texto">L suministrados</span></div>
+    </div>
+  </section>
+
+  <section class="bloque" aria-labelledby="t-estaciones">
+    <div class="bloque-cabecera"><h2 id="t-estaciones">Estaciones de riego</h2><span id="hora"></span></div>
+    <div class="desplazable">
+      <table>
+        <thead><tr>
+          <th>Estación</th><th>Estado</th><th>Riego</th><th>Clima</th><th>Registro y token</th><th>Clave de cifrado</th><th>IP</th>
+        </tr></thead>
+        <tbody id="estaciones"></tbody>
+      </table>
+    </div>
+    <p class="vacio" id="sin-estaciones" hidden>No hay estaciones registradas. Se dan de alta desde el menú del Monitor (WM_Registry).</p>
+  </section>
+
+  <div class="dos-columnas">
+    <section class="bloque" aria-labelledby="t-riegos">
+      <div class="bloque-cabecera"><h2 id="t-riegos">Riegos en curso</h2><span id="n-riegos"></span></div>
+      <div class="desplazable">
+        <table>
+          <thead><tr><th>Estación</th><th>Pedido por</th><th>Progreso</th><th>Caudal</th><th>Volumen</th></tr></thead>
+          <tbody id="riegos"></tbody>
+        </table>
+      </div>
+      <p class="vacio" id="sin-riegos" hidden>Ninguna estación está regando.</p>
+    </section>
+
+    <section class="bloque" aria-labelledby="t-operarios">
+      <div class="bloque-cabecera"><h2 id="t-operarios">Operarios de campo</h2><span id="n-operarios"></span></div>
+      <div class="desplazable">
+        <table>
+          <thead><tr><th>Operario</th><th>IP</th><th>Estación</th><th>Último mensaje de Central</th></tr></thead>
+          <tbody id="operarios"></tbody>
+        </table>
+      </div>
+      <p class="vacio" id="sin-operarios" hidden>Todavía no ha pedido ningún riego ningún operario.</p>
+    </section>
+  </div>
+
+  <div class="dos-columnas">
+    <section class="bloque" aria-labelledby="t-clima">
+      <div class="bloque-cabecera"><h2 id="t-clima">Clima y alertas (WM_W)</h2><span id="n-alertas"></span></div>
+      <div class="desplazable">
+        <table>
+          <thead><tr><th>Estación</th><th>Ciudad</th><th>Temperatura</th><th>Tiempo</th><th>Alerta</th><th>Consulta</th></tr></thead>
+          <tbody id="clima"></tbody>
+        </table>
+      </div>
+      <p class="vacio" id="sin-clima" hidden>WM_W todavía no ha enviado el clima de ninguna estación.</p>
+    </section>
+
+    <section class="bloque" aria-labelledby="t-auditoria">
+      <div class="bloque-cabecera"><h2 id="t-auditoria">Auditoría</h2><span>últimos eventos</span></div>
+      <ul class="auditoria" id="auditoria" aria-live="off"></ul>
+    </section>
+  </div>
+</main>
+
+<script>
+"use strict";
+
+// CADA SEGUNDO SE PIDE /api/estado AL SERVIDOR DEL FRONT, QUE LO REENVIA A API_Central
+const INTERVALO_MS = 1000;
+const MAX_AUDITORIA = 200;     // LINEAS DE AUDITORIA QUE SE GUARDAN EN LA PAGINA
+
+const ESTADOS = {
+  DISPONIBLE:        {texto: "Disponible",        varias: "Disponibles",       color: "var(--disponible)"},
+  REGANDO:           {texto: "Regando",           varias: "Regando",           color: "var(--regando)"},
+  FUGA:              {texto: "Fuga",              varias: "Con fuga",          color: "var(--fuga)"},
+  FUERA_DE_SERVICIO: {texto: "Fuera de servicio", varias: "Fuera de servicio", color: "var(--fuera)"},
+  DESCONECTADA:      {texto: "Desconectada",      varias: "Desconectadas",     color: "var(--desconectada)"},
+};
+
+let ultima_auditoria = 0;   // ULTIMO EVENTO QUE YA TIENE LA PAGINA: SOLO SE PIDEN LOS NUEVOS
+
+const $ = (id) => document.getElementById(id);
+
+// ---------- AUXILIARES ----------
+// TODO EL TEXTO QUE VIENE DE LA API SE ESCAPA ANTES DE METERLO EN EL HTML
+function esc(valor){
+  return String(valor ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function num(valor, decimales = 2){
+  return Number(valor ?? 0).toLocaleString("es-ES", {minimumFractionDigits: decimales, maximumFractionDigits: decimales});
+}
+// LAS FECHAS DE LA API SON UTC (ISO-8601): SE ENSEÑAN EN LA HORA LOCAL DEL NAVEGADOR
+function hora(iso){
+  if(!iso) return "–";
+  return new Date(iso).toLocaleTimeString("es-ES", {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+}
+function fecha(iso){
+  if(!iso) return "–";
+  return new Date(iso).toLocaleString("es-ES", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"});
+}
+// LA HORA SI ES DE HOY; SI NO, TAMBIEN EL DIA
+function cuando(iso){
+  if(!iso) return "–";
+  return new Date(iso).toDateString() === new Date().toDateString() ? hora(iso) : fecha(iso);
+}
+function servicio(id, clase, texto){
+  const li = $(id);
+  li.className = clase;
+  li.lastElementChild.textContent = texto;
+}
+function mostrarVacio(tbody, aviso, vacio){
+  $(tbody).closest("table").hidden = vacio;
+  $(aviso).hidden = !vacio;
+}
+
+// ---------- PINTAR CADA PARTE ----------
+function pintarServicios(s){
+  servicio("srv-api", "ok", "API_Central");
+  servicio("srv-central", s.central.viva ? "ok" : "mal", s.central.viva ? "WM_Central" : "WM_Central no responde");
+  servicio("srv-wmw", s.wm_w.vivo ? "ok" : "mal", s.wm_w.vivo ? "WM_W" : "WM_W no responde");
+  const ow = s.openweather.estado;
+  servicio("srv-ow", ow === "OK" ? "ok" : (ow === "ERROR" ? "mal" : "duda"),
+           ow === "OK" ? "OpenWeather" : (ow === "ERROR" ? "OpenWeather no disponible" : "OpenWeather: sin datos"));
+}
+
+function pintarMensajes(mensajes){
+  const lista = $("mensajes");
+  if(mensajes.length === 0){
+    lista.innerHTML = '<li class="INFO"><span class="etiqueta">OK</span><span>Todo funciona con normalidad.</span></li>';
+    return;
+  }
+  // PRIMERO LOS ERRORES Y DESPUES LOS AVISOS
+  const orden = {ERROR: 0, AVISO: 1, INFO: 2};
+  lista.innerHTML = [...mensajes].sort((a, b) => orden[a.nivel] - orden[b.nivel]).map((m) =>
+    `<li class="${esc(m.nivel)}"><span class="etiqueta">${m.nivel === "ERROR" ? "ERROR" : (m.nivel === "AVISO" ? "AVISO" : "INFO")}</span><span>${esc(m.texto)}</span></li>`
+  ).join("");
+}
+
+function pintarResumen(estaciones, riegos){
+  const cuenta = {};
+  for(const e of estaciones) cuenta[e.estado] = (cuenta[e.estado] || 0) + 1;
+  $("cuentas").innerHTML = `<li><b>${estaciones.length}</b> estaciones</li>` + Object.entries(ESTADOS)
+    .filter(([clave]) => cuenta[clave])
+    .map(([clave, d]) => `<li><span class="muestra" style="background:${d.color}"></span><b>${cuenta[clave]}</b> ${d.varias.toLowerCase()}</li>`)
+    .join("");
+  $("caudal-total").textContent = num(riegos.filter((r) => r.confirmado).reduce((t, r) => t + r.caudal, 0));
+  $("litros-total").textContent = num(estaciones.reduce((t, e) => t + e.litros_totales, 0) + riegos.reduce((t, r) => t + r.volumen, 0));
+}
+
+function celdaRiego(r){
+  if(!r) return '<span class="tenue">–</span>';
+  if(!r.confirmado) return `<span class="chip neutro">Reservado</span><span class="linea2">para ${esc(r.id_operario)}</span>`;
+  return `${esc(r.id_operario)} · <span class="num">${num(r.caudal)} L/min</span>
+          <span class="linea2 num">${num(r.volumen)} L · ${r.segundos}${r.duracion ? " / " + r.duracion : ""} s</span>`;
+}
+
+function celdaClima(c){
+  if(!c) return '<span class="tenue">Sin datos de WM_W</span>';
+  const temp = c.temperatura === null ? "–" : num(c.temperatura, 1) + " ºC";
+  const alerta = c.alerta
+    ? `<span class="chip mal">${c.motivo_alerta === "BAJO_CERO" ? "Helada" : "Lluvia"}</span>`
+    : '<span class="chip bien">Favorable</span>';
+  return `${esc(c.ciudad)} ${alerta}<span class="linea2 num">${temp} · ${esc(c.condicion ?? "–")}</span>`;
+}
+
+function celdaToken(e){
+  const t = e.token;
+  let chip;
+  if(!t.tiene)        chip = '<span class="chip neutro">Sin token</span>';
+  else if(t.vigente)  chip = '<span class="chip bien">Token vigente</span>';
+  else                chip = '<span class="chip aviso">Token caducado</span>';
+  const detalle = t.tiene ? (t.vigente ? "caduca " : "caducó ") + cuando(t.caduca) : "alta " + fecha(e.fecha_alta);
+  return `${chip}<span class="linea2">${detalle}</span>`;
+}
+
+function celdaClave(e){
+  if(e.claves_revocadas) return '<span class="chip mal">Revocada</span><span class="linea2">esperando nueva autenticación</span>';
+  if(e.error_cifrado)    return '<span class="chip mal">Error de cifrado</span><span class="linea2">mensajes no comprensibles</span>';
+  if(e.clave.tiene)      return `<span class="chip bien">Activa</span><span class="linea2">desde ${cuando(e.clave.creada)}</span>`;
+  return '<span class="chip neutro">Sin clave</span>';
+}
+
+function pintarEstaciones(estaciones){
+  mostrarVacio("estaciones", "sin-estaciones", estaciones.length === 0);
+  $("estaciones").innerHTML = estaciones.map((e) => {
+    const d = ESTADOS[e.estado] || {texto: e.estado};
+    const motivos = e.motivos.length ? `<ul class="motivos">${e.motivos.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : "";
+    return `<tr>
+      <td><span class="id">${esc(e.id)}</span><span class="linea2">${esc(e.ubicacion)}</span></td>
+      <td class="estado estado-${esc(e.estado)}">${esc(d.texto)}</td>
+      <td>${celdaRiego(e.riego)}</td>
+      <td>${celdaClima(e.clima)}</td>
+      <td>${celdaToken(e)}${motivos}</td>
+      <td>${celdaClave(e)}</td>
+      <td class="num">${esc(e.ip ?? "–")}</td>
+    </tr>`;
+  }).join("");
+}
+
+function pintarRiegos(riegos){
+  mostrarVacio("riegos", "sin-riegos", riegos.length === 0);
+  $("n-riegos").textContent = riegos.length ? riegos.length + " en curso" : "";
+  $("riegos").innerHTML = riegos.map((r) => {
+    const progreso = r.duracion ? Math.min(100, 100 * r.segundos / r.duracion) : 0;
+    return `<tr>
+      <td><span class="id">${esc(r.id_estacion)}</span><span class="linea2">${esc(r.ubicacion ?? "")}</span></td>
+      <td>${esc(r.id_operario)}${r.confirmado ? "" : ' <span class="chip neutro">Reservado</span>'}</td>
+      <td class="num">${r.segundos}${r.duracion ? " / " + r.duracion : ""} s<div class="barra"><i style="width:${progreso}%"></i></div></td>
+      <td class="num">${num(r.caudal)} L/min</td>
+      <td class="num">${num(r.volumen)} L</td>
+    </tr>`;
+  }).join("");
+}
+
+function pintarOperarios(operarios){
+  mostrarVacio("operarios", "sin-operarios", operarios.length === 0);
+  $("n-operarios").textContent = operarios.length ? operarios.length + " operarios" : "";
+  $("operarios").innerHTML = operarios.map((o) => `<tr>
+      <td><span class="id">${esc(o.id)}</span></td>
+      <td class="num">${esc(o.ip ?? "–")}</td>
+      <td>${esc(o.id_estacion ?? "–")}</td>
+      <td>${esc(o.ultimo_mensaje ?? "–")}<span class="linea2">${cuando(o.ultima_actividad)}</span></td>
+    </tr>`).join("");
+}
+
+function pintarClima(clima){
+  mostrarVacio("clima", "sin-clima", clima.length === 0);
+  const alertas = clima.filter((c) => c.alerta).length;
+  $("n-alertas").textContent = alertas ? alertas + (alertas === 1 ? " alerta activa" : " alertas activas") : "sin alertas";
+  $("clima").innerHTML = clima.map((c) => `<tr>
+      <td><span class="id">${esc(c.id_estacion)}</span></td>
+      <td>${esc(c.ciudad)}</td>
+      <td class="num">${c.temperatura === null ? "–" : num(c.temperatura, 1) + " ºC"}</td>
+      <td>${esc(c.condicion ?? "–")}</td>
+      <td>${c.alerta ? `<span class="chip mal">${c.motivo_alerta === "BAJO_CERO" ? "Bajo cero" : "Lluvia"}</span>` : '<span class="chip bien">No</span>'}</td>
+      <td class="num">${hora(c.actualizado)}</td>
+    </tr>`).join("");
+}
+
+// LA AUDITORIA LLEGA DE MAS ANTIGUO A MAS NUEVO; SE ENSEÑA EL MAS NUEVO ARRIBA
+function pintarAuditoria(eventos){
+  if(eventos.length === 0) return;
+  const lista = $("auditoria");
+  for(const ev of eventos){
+    const li = document.createElement("li");
+    li.className = ev.nivel;
+    li.innerHTML = `<span class="hora">${hora(ev.fecha)}</span> ${esc(ev.accion)} · ${esc(ev.origen)}${ev.ip ? " (" + esc(ev.ip) + ")" : ""}`
+                 + `${ev.detalle ? " · " + esc(ev.detalle) : ""} <span class="hora">[${esc(ev.modulo)}]</span>`;
+    lista.prepend(li);
+    ultima_auditoria = Math.max(ultima_auditoria, ev.id);
+  }
+  while(lista.children.length > MAX_AUDITORIA) lista.lastElementChild.remove();
+}
+
+// ---------- BUCLE PRINCIPAL ----------
+async function actualizar(){
+  try{
+    const r = await fetch("/api/estado?desde=" + ultima_auditoria, {cache: "no-store"});
+    const datos = await r.json();
+    if(!r.ok) throw new Error(datos.error || ("API_Central ha respondido " + r.status));
+
+    document.body.classList.remove("sin-api");
+    pintarServicios(datos.sistema);
+    pintarMensajes(datos.mensajes);
+    pintarResumen(datos.estaciones, datos.riegos);
+    pintarEstaciones(datos.estaciones);
+    pintarRiegos(datos.riegos);
+    pintarOperarios(datos.operarios);
+    pintarClima(datos.clima);
+    pintarAuditoria(datos.auditoria);
+    $("hora").textContent = "actualizado " + hora(datos.sistema.hora_servidor);
+  }catch(e){
+    // SIN API_Central (O SIN EL SERVIDOR DEL FRONT): SE AVISA Y SE DEJA LO ULTIMO QUE SE SUPO, ATENUADO
+    document.body.classList.add("sin-api");
+    const texto = e instanceof TypeError ? "Imposible conectar con el servidor del Front" : e.message;
+    servicio("srv-api", "mal", "API_Central no responde");
+    for(const id of ["srv-central", "srv-wmw", "srv-ow"]) $(id).className = "duda";
+    $("mensajes").innerHTML = `<li class="ERROR"><span class="etiqueta">ERROR</span><span>${esc(texto)}. Se muestran los últimos datos recibidos.</span></li>`;
+  }finally{
+    setTimeout(actualizar, INTERVALO_MS);
+  }
+}
+
+actualizar();
+</script>
+</body>
+</html>
