@@ -4,13 +4,14 @@ import java.util.*;
 import java.util.concurrent.*;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
 
 import com.watermanagement.fo.kafka.ConsumidorKafka;
 
 //HILO QUE LEE DE KAFKA:
-//  - LAS RESPUESTAS DE CENTRAL PARA ESTE OPERARIO (respuestas-fo)
-//  - LA TELEMETRIA DEL RIEGO QUE LE ESTAN HACIENDO (telemetria-ws)
+//  - LAS RESPUESTAS DE CENTRAL PARA ESTE OPERARIO Y LOS DATOS DE SUS RIEGOS, QUE CENTRAL LE REENVIA (respuestas-fo)
 //  - EL LATIDO DE CENTRAL Y EL ESTADO DE TODAS LAS ESTACIONES (estado-estaciones)
+//YA NO LEE telemetria-ws: ESE TOPIC ES ENTRE CENTRAL Y LOS ENGINES (EN LA RELEASE 2 VA CIFRADO)
 //LO QUE LLEGA LO MUESTRA ESTE HILO. AL HILO PRINCIPAL SOLO LE PASA LAS RESPUESTAS DE LA PETICION QUE ESTA ESPERANDO
 public class Hilo_Kafka_FO extends Thread{
 
@@ -25,7 +26,7 @@ public class Hilo_Kafka_FO extends Thread{
     //LO QUE COMPARTE CON EL HILO PRINCIPAL DEL FO
 
     //PETICION EN CURSO: LA PONE EL HILO PRINCIPAL ANTES DE ENVIAR LA PETICION (NULL SI NO HAY NINGUNA)
-    //LOS DATOS DEL RIEGO SE FILTRAN POR LA PETICION (DATOS LLEVA EL ID DE LA PETICION)
+    //LO QUE LLEGA DE OTRA PETICION DE ESTE OPERARIO (POR EJEMPLO, TRAS RELANZAR EL FO) SE MARCA COMO ANTERIOR
     public volatile String id_peticion_actual;
     public volatile String id_estacion_actual;
 
@@ -63,17 +64,23 @@ public class Hilo_Kafka_FO extends Thread{
 
     public void run(){
         //GRUPO FIJO: AL RELANZAR EL FO, KAFKA LE ENTREGA LO QUE SE PUBLICO MIENTRAS ESTABA CERRADO
-        //(ASI VE EL RESUMEN DE UN RIEGO QUE TERMINO CON EL FO CERRADO, COMO PIDE LA GUIA)
+        //ASI VE EL RIEGO QUE SIGUE EN CURSO Y EL RESUMEN DE UN RIEGO QUE TERMINO CON EL FO CERRADO, COMO PIDE LA GUIA
         consumidor = new ConsumidorKafka(servidor_kafka, "fo-" + id_operario,
-                                         List.of("respuestas-fo", "telemetria-ws", "estado-estaciones"));
+                                         List.of("respuestas-fo", "estado-estaciones"));
         System.out.println("SE HA CREADO EL HILO CONSUMIDOR DE KAFKA CORRECTAMENTE");
 
         String cadena;
         String[] split;
+        ConsumerRecords<String, String> mensajes;
+        Map<String, Long> ultimo_dato;
+        Long offset_ultimo;
 
         try{
             while(activo){
-                for(ConsumerRecord<String, String> mensaje : consumidor.recibir()){
+                mensajes = consumidor.recibir();
+                ultimo_dato = ultimosDatos(mensajes);
+
+                for(ConsumerRecord<String, String> mensaje : mensajes){
                     cadena = mensaje.value();
                     split = cadena.split("#");
 
@@ -113,19 +120,15 @@ public class Hilo_Kafka_FO extends Thread{
                                 }
                             break;
 
-                            //------------------------------------------------------------------------------------------------------------
-                            //telemetria-ws: SOLO LOS DATOS DEL RIEGO QUE ME ESTAN HACIENDO AHORA
                             case "DATOS":
-                                //DATOS#ID_ESTACION#ID_PETICION#ID_OPERARIO#CAUDAL#VOLUMEN
-                                if(split[2].equals(id_peticion_actual)){
-                                    System.out.println("ESTACION " + split[1] + ": " + split[4] + " L/MIN, " + split[5] + " LITROS");
+                                //DATOS#ID_ESTACION#ID_PETICION#ID_OPERARIO#CAUDAL#VOLUMEN (CENTRAL LOS REENVIA CADA SEGUNDO)
+                                //SOLO LOS DE ESTE OPERARIO (EL ID DEL OPERARIO VA EN EL CUARTO CAMPO), DE CUALQUIERA DE SUS PETICIONES
+                                //DE CADA PETICION SOLO SE MUESTRA EL ULTIMO DE LA TANDA: AL RELANZAR EL FO LLEGAN DE GOLPE
+                                //TODOS LOS DE CUANDO ESTABA CERRADO, Y BASTA CON EL MAS RECIENTE
+                                offset_ultimo = ultimo_dato.get(split[2]);
+                                if(split[3].equals(id_operario) && offset_ultimo != null && offset_ultimo == mensaje.offset()){
+                                    System.out.println("ESTACION " + split[1] + ": " + split[4] + " L/MIN, " + split[5] + " LITROS" + anterior(split[2]));
                                 }
-                            break;
-
-                            case "INICIADO":
-                            case "RECHAZADO":
-                            case "FIN":
-                                //SON PARA CENTRAL: EL OPERARIO RECIBE SU RESULTADO POR respuestas-fo
                             break;
 
                             //------------------------------------------------------------------------------------------------------------
@@ -154,6 +157,21 @@ public class Hilo_Kafka_FO extends Thread{
             //AVISA A KAFKA DE QUE ESTE FO SE VA: AL RELANZARLO ENTRA EN SU GRUPO SIN ESPERAS
             consumidor.cerrar();
         }
+    }
+
+    //PARA CADA PETICION DE ESTE OPERARIO, EL OFFSET DEL ULTIMO DATOS QUE HA LLEGADO EN ESTA TANDA
+    //(respuestas-fo TIENE UNA SOLA PARTICION: LOS OFFSETS NO SE REPITEN Y EL ORDEN ES EL DE PUBLICACION)
+    public Map<String, Long> ultimosDatos(ConsumerRecords<String, String> mensajes){
+        Map<String, Long> ultimo = new HashMap<>();
+        String[] split;
+
+        for(ConsumerRecord<String, String> mensaje : mensajes){
+            split = mensaje.value().split("#");
+            if(split.length == 6 && split[0].equals("DATOS") && split[3].equals(id_operario)){
+                ultimo.put(split[2], mensaje.offset());
+            }
+        }
+        return ultimo;
     }
 
     //SI EL MENSAJE ES DE UNA PETICION QUE NO ES LA ACTUAL (UN RESUMEN QUE LLEGA TARDE O LO QUE SE PUBLICO

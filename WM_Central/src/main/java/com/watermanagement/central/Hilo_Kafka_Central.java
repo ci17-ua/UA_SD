@@ -10,7 +10,7 @@ import com.watermanagement.central.kafka.ConsumidorKafka;
 import com.watermanagement.central.kafka.ProductorKafka;
 
 //HILO QUE LEE DE KAFKA LAS PETICIONES DE RIEGO (peticiones-riego) Y LO QUE PASA EN LAS ESTACIONES (telemetria-ws)
-//CONTESTA AL OPERARIO POR respuestas-fo Y DA LAS ORDENES A LOS ENGINES POR ordenes-ws
+//CONTESTA AL OPERARIO POR respuestas-fo (TAMBIEN LE REENVIA LOS DATOS DE SU RIEGO) Y DA LAS ORDENES A LOS ENGINES POR ordenes-ws
 public class Hilo_Kafka_Central extends Thread{
 
     public String servidor_kafka;
@@ -192,6 +192,13 @@ public class Hilo_Kafka_Central extends Thread{
     //--------------------------------------------------------------------------------------------------------------------------------
     //DATOS#ID_ESTACION#ID_PETICION#ID_OPERARIO#CAUDAL#VOLUMEN (CADA SEGUNDO MIENTRAS RIEGA)
     public void datos(String[] split){
+        //SE REENVIAN TAL CUAL AL OPERARIO POR respuestas-fo: EL FO YA NO LEE telemetria-ws
+        //ASI, SI EL FO SE CAE Y SE RELANZA, SU GRUPO DE KAFKA LE ENTREGA TAMBIEN EL RIEGO EN CURSO, NO SOLO EL RESUMEN
+        //(LOS RIEGOS DE CENTRAL O DE LA PROPIA ESTACION NO TIENEN NINGUN FO QUE LOS ESPERE)
+        if(split.length == 6 && !split[3].equals("CENTRAL") && !split[3].equals("WS")){
+            productor.enviar("respuestas-fo", null, String.join("#", split));
+        }
+
         Estacion e = registro.get(split[1]);
         if(e == null){
             return;
