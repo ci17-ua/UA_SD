@@ -12,6 +12,9 @@ Práctica de **Sistemas Distribuidos** (Universidad de Alicante, curso 2026/27):
 | WM_WS_M (Monitor) | `WM_WS/WS_M` | Autentica la estación en Central y le informa cada segundo de la salud de su Engine (sockets) |
 | WM_WS_E (Engine) | `WM_WS/WS_E` | Riega, simula el caudal, publica la telemetría en Kafka y simula averías |
 | WM_FO (operario) | `WM_FO` | Pide riegos desde un menú o desde un fichero y sigue su evolución (Kafka) |
+| API_Central | `API_Central` | API REST con el estado de la red (estaciones, riegos, operarios, clima, auditoría) y entrada de las alertas de WM_W. Release 2 |
+| WM_W | `WM_W` | Consulta OpenWeather cada 4 s y notifica a API_Central las alertas de helada o lluvia. Release 2 |
+| WM_Front | `WM_Front` | Panel web público (Node.js) que muestra el estado consultando API_Central. Release 2 |
 
 ## Tecnologías
 
@@ -40,6 +43,16 @@ java -jar target/WM_FO-1.0-SNAPSHOT.jar localhost 9092 OP01
 
 Panel web de Central: `http://localhost:8080`.
 
+Release 2 (API_Central, WM_W y Front; la BD es la misma que la de Central):
+
+```
+WM_DB_PATH=../WM_Central/watermanagement.db java -jar target/API_Central-1.0-SNAPSHOT.jar 8081
+API_CENTRAL_URL=http://localhost:8081 java -jar target/WM_W-1.0-SNAPSHOT.jar
+API_CENTRAL_URL=http://localhost:8081 node servidor.js
+```
+
+Front: `http://localhost:3000`. API_Central: `http://localhost:8081/api/estado`. El API key de OpenWeather va en `WM_W/config/apikey.txt` (no se sube) o se pone desde el menú de WM_W.
+
 ## Protocolo de los sockets
 
 Los mensajes entre Central y el Monitor, y entre el Monitor y el Engine, viajan en tramas `<STX><DATOS><ETX><LRC>`, donde el LRC es el XOR de los bytes de los datos. Quien recibe responde `ACK` si el LRC cuadra y `NACK` si no, y con `NACK` se repite la trama (hasta 3 intentos). Al conectarse, el cliente envía `ENQ` y el servidor contesta `ACK`; quien termina de forma ordenada envía `EOT`. Lo implementa la clase `Trama`, igual en los tres módulos.
@@ -53,8 +66,8 @@ Variables de entorno para la demostración (Monitor y Engine):
 
 ## Despliegue
 
-- **Cloud (AWS EC2):** `WM_Central/docker-compose.yml` levanta Kafka, crea los topics y arranca Central. La IP pública de la instancia va en `WM_Central/.env`.
-- **Laboratorio:** `WM_WS/docker-compose.yml` (estaciones) y `WM_FO/docker-compose.yml` (operarios). La dirección de Central y de Kafka va en el `.env` de cada carpeta.
+- **Cloud (AWS EC2):** `WM_Central/docker-compose.yml` levanta Kafka, crea los topics y arranca Central, API_Central (puerto 8081) y el Front (puerto 3000). Central y API_Central montan el mismo volumen con la BD. La IP pública de la instancia va en `WM_Central/.env`.
+- **Laboratorio:** `WM_WS/docker-compose.yml` (estaciones, PC 2), `WM_FO/docker-compose.yml` (operarios, PC 1) y `WM_W/docker-compose.yml` (oficina meteorológica, PC 1). La dirección de Central, Kafka y API_Central va en el `.env` de cada carpeta.
 
 La guía de despliegue completa está en la memoria de la práctica.
 
@@ -64,5 +77,7 @@ La guía de despliegue completa está en la memoria de la práctica.
 
 ## Documentación
 
-- `docs/DB.md`: base de datos de Central.
+- `docs/DB.md`: base de datos compartida.
+- `docs/API_Central.md`: API REST de API_Central y funcionamiento de WM_W.
+- `docs/postman/`: colección de Postman de API_Central con los entornos `Local` y `AWS`.
 - `prompts/prompts.md`: consultas realizadas a la IA durante el desarrollo.
