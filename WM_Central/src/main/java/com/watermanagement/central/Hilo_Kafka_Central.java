@@ -5,12 +5,15 @@ import java.util.*;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 
+import com.watermanagement.central.auditoria.Auditoria;
 import com.watermanagement.central.db.DatabaseManager;
 import com.watermanagement.central.kafka.ConsumidorKafka;
+import com.watermanagement.central.kafka.IpOperarios;
 import com.watermanagement.central.kafka.ProductorKafka;
 
 //HILO QUE LEE DE KAFKA LAS PETICIONES DE RIEGO (peticiones-riego) Y LO QUE PASA EN LAS ESTACIONES (telemetria-ws)
 //CONTESTA AL OPERARIO POR respuestas-fo (TAMBIEN LE REENVIA LOS DATOS DE SU RIEGO) Y DA LAS ORDENES A LOS ENGINES POR ordenes-ws
+//GUARDA EN LA BD EL RIEGO EN CURSO DE CADA ESTACION, LOS OPERARIOS Y EL ESTADO DE LAS ESTACIONES, Y AUDITA CADA PASO
 public class Hilo_Kafka_Central extends Thread{
 
     public String servidor_kafka;
@@ -18,6 +21,7 @@ public class Hilo_Kafka_Central extends Thread{
     public Map<String, Estacion> registro;
     public ProductorKafka productor;
     public long horaArranque;
+    public IpOperarios ip_operarios;   //PREGUNTA A KAFKA LA IP DE CADA OPERARIO (SE CREA EN run())
 
     public Hilo_Kafka_Central(String servidor_kafka, DatabaseManager dbmg, Map<String, Estacion> registro, ProductorKafka productor, long horaArranque){
         this.servidor_kafka = servidor_kafka;
@@ -31,6 +35,7 @@ public class Hilo_Kafka_Central extends Thread{
         //EL CONSUMIDOR SE CREA Y SE USA SOLO EN ESTE HILO
         //GRUPO FIJO: TRAS UNA CAIDA, CENTRAL SIGUE DONDE LO DEJO Y NO PIERDE LOS FIN QUE LLEGARON MIENTRAS TANTO
         ConsumidorKafka consumidor = new ConsumidorKafka(servidor_kafka, "central", List.of("peticiones-riego", "telemetria-ws"));
+        ip_operarios = new IpOperarios(servidor_kafka);
         System.out.println("SE HA CREADO EL HILO CONSUMIDOR DE KAFKA CORRECTAMENTE");
 
         String cadena;
@@ -92,8 +97,17 @@ public class Hilo_Kafka_Central extends Thread{
             return;
         }
 
+        //IP DEL OPERARIO: LA DE SU CONEXION A KAFKA (LAS PETICIONES DE CENTRAL Y DEL RIEGO MANUAL DEL ENGINE NO TIENEN)
+        String ip = null;
+        if(esOperario(id_operario)){
+            ip = ip_operarios.ip(id_operario);
+        }
+
         System.out.println();
-        System.out.println("NUEVA PETICION " + corto(id_peticion) + ": " + id_operario + " PIDE " + split[4] + " SEGUNDOS EN " + id_estacion);
+        System.out.println("NUEVA PETICION " + corto(id_peticion) + ": " + id_operario + " PIDE " + split[4] + " SEGUNDOS EN " + id_estacion
+                           + (ip != null ? " (DESDE " + ip + ")" : ""));
+        Auditoria.registrar(id_operario, ip, "PETICION", Auditoria.INFO,
+                            id_estacion + ", " + split[4] + " SEGUNDOS (PETICION " + corto(id_peticion) + ")");
 
         int duracion;
         try{
@@ -101,16 +115,12 @@ public class Hilo_Kafka_Central extends Thread{
         }catch(NumberFormatException e){
             duracion = 0;
         }
-        if(duracion <= 0){
-            avisar(productor, "DENEGADO", id_peticion, id_operario, "DURACION_INCORRECTA");
-            return;
-        }
-
-        //ALTA DEL OPERARIO CON SU PRIMERA PETICION (CENTRAL Y WS NO SON OPERARIOS)
+        //ALTA DEL OPERARIO CON SU PRIMERA PETICION, Y SU IP SI SE CONOCE (CENTRAL Y WS NO SON OPERARIOS)
+        //VA ANTES DE CUALQUIER RESPUESTA: avisar() GUARDA EN SU FILA EL ULTIMO MENSAJE QUE SE LE ENVIA
         //UN FALLO DE LA BBDD AQUI NO IMPIDE EL RIEGO
-        if(!id_operario.equals("CENTRAL") && !id_operario.equals("WS")){
+        if(esOperario(id_operario)){
             try{
-                if(dbmg.registrarOperario(id_operario)){
+                if(dbmg.registrarOperario(id_operario, ip)){
                     System.out.println("NUEVO OPERARIO DADO DE ALTA: " + id_operario);
                 }
             }catch(SQLException e){
@@ -119,11 +129,16 @@ public class Hilo_Kafka_Central extends Thread{
             }
         }
 
-        avisar(productor, "PASO", id_peticion, id_operario, "COMPROBANDO LA ESTACION " + id_estacion);
+        if(duracion <= 0){
+            avisar(productor, dbmg, "DENEGADO", id_peticion, id_operario, "DURACION_INCORRECTA");
+            return;
+        }
+
+        avisar(productor, dbmg, "PASO", id_peticion, id_operario, "COMPROBANDO LA ESTACION " + id_estacion);
 
         Estacion e = registro.get(id_estacion);
         if(e == null){
-            avisar(productor, "DENEGADO", id_peticion, id_operario, "ESTACION_NO_REGISTRADA");
+            avisar(productor, dbmg, "DENEGADO", id_peticion, id_operario, "ESTACION_NO_REGISTRADA");
             return;
         }
 
@@ -131,16 +146,18 @@ public class Hilo_Kafka_Central extends Thread{
         Riego riego = new Riego(id_peticion, id_operario, duracion);
         String motivo = e.reservar(riego);
         if(motivo != null){
-            avisar(productor, "DENEGADO", id_peticion, id_operario, motivo);
+            avisar(productor, dbmg, "DENEGADO", id_peticion, id_operario, motivo);
             return;
         }
+        guardarRiego(e, riego);
 
-        avisar(productor, "PASO", id_peticion, id_operario, "ESTACION " + id_estacion + " DISPONIBLE: SOLICITANDO AUTORIZACION A LA ESTACION");
+        avisar(productor, dbmg, "PASO", id_peticion, id_operario, "ESTACION " + id_estacion + " DISPONIBLE: SOLICITANDO AUTORIZACION A LA ESTACION");
 
         //INICIAR#ID_ESTACION#ID_PETICION#ID_OPERARIO#DURACION (CLAVE: LA ESTACION, PARA QUE SUS ORDENES LLEGUEN EN ORDEN)
         if(!productor.enviar("ordenes-ws", id_estacion, "INICIAR#" + id_estacion + "#" + id_peticion + "#" + id_operario + "#" + duracion)){
             e.terminarRiego(id_peticion);
-            avisar(productor, "DENEGADO", id_peticion, id_operario, "ERROR_KAFKA");
+            borrarRiego(e.idEstacion, id_peticion);
+            avisar(productor, dbmg, "DENEGADO", id_peticion, id_operario, "ERROR_KAFKA");
             return;
         }
         System.out.println("ORDEN INICIAR ENVIADA A " + id_estacion);
@@ -166,8 +183,12 @@ public class Hilo_Kafka_Central extends Thread{
         }
 
         guardarEstado(e);
+        guardarRiego(e, riego);
+        estacionOperario(riego.idOperario, e.idEstacion);
         System.out.println("RIEGO INICIADO EN " + split[1] + " (" + riego.idOperario + ", " + riego.duracion + " SEGUNDOS)");
-        avisar(productor, "AUTORIZADO", riego.idPeticion, riego.idOperario, null);
+        Auditoria.registrar(e.idEstacion, e.getIp(), "RIEGO_INICIO", Auditoria.INFO,
+                            riego.idOperario + ", " + riego.duracion + " SEGUNDOS (PETICION " + corto(riego.idPeticion) + ")");
+        avisar(productor, dbmg, "AUTORIZADO", riego.idPeticion, riego.idOperario, null);
     }
 
     //--------------------------------------------------------------------------------------------------------------------------------
@@ -185,8 +206,9 @@ public class Hilo_Kafka_Central extends Thread{
             return;
         }
 
+        borrarRiego(e.idEstacion, riego.idPeticion);
         System.out.println("LA ESTACION " + split[1] + " HA RECHAZADO EL RIEGO POR: " + split[3]);
-        avisar(productor, "DENEGADO", riego.idPeticion, riego.idOperario, split[3]);
+        avisar(productor, dbmg, "DENEGADO", riego.idPeticion, riego.idOperario, split[3]);
     }
 
     //--------------------------------------------------------------------------------------------------------------------------------
@@ -212,6 +234,13 @@ public class Hilo_Kafka_Central extends Thread{
             guardarEstado(e);
         }
 
+        //EL RIEGO EN CURSO SE GUARDA EN LA BD CON CADA DATOS (CADA SEGUNDO): ASI API_Central ENSEÑA EL CAUDAL Y EL VOLUMEN
+        //SOLO SI ES EL RIEGO DE LA ESTACION (LOS DATOS DE OTRO RIEGO LOS HA IGNORADO actualizarTelemetria)
+        Riego riego = e.getRiego();
+        if(riego != null && riego.idPeticion.equals(split[2])){
+            guardarRiego(e, riego);
+        }
+
         //EL CAUDAL Y EL VOLUMEN NO SE ESCRIBEN EN LA TERMINAL (CON VARIAS ESTACIONES REGANDO LA LLENARIAN CADA SEGUNDO):
         //LOS ENSEÑA EL PANEL WEB, QUE LOS LEE DEL RIEGO DE LA ESTACION
     }
@@ -225,37 +254,79 @@ public class Hilo_Kafka_Central extends Thread{
             return;
         }
 
+        //SE QUITA EL RIEGO Y LOS LITROS SE SUMAN AL TOTAL DE LA ESTACION. SE GUARDA TODO JUNTO (ESTADO Y LITROS)
         Estacion e = registro.get(split[1]);
-        if(e != null && e.terminarRiego(split[2]) != null){
-            guardarEstado(e);
-        }
-
-        //LOS LITROS DE ESTE RIEGO SE SUMAN AL TOTAL DE LA ESTACION (LO ENSEÑA EL PANEL)
         if(e != null){
+            e.terminarRiego(split[2]);
             e.sumarLitros(Double.parseDouble(split[4]));
+            guardarEstado(e);
+            borrarRiego(e.idEstacion, split[2]);
+            Auditoria.registrar(e.idEstacion, e.getIp(), "RIEGO_FIN", Auditoria.INFO,
+                                split[3] + ": " + split[4] + " LITROS EN " + split[5] + " SEGUNDOS, " + split[6] + " (PETICION " + corto(split[2]) + ")");
         }
+        estacionOperario(split[3], null);
 
         System.out.println("RIEGO TERMINADO EN " + split[1] + " (" + split[3] + "): " + split[4] + " LITROS EN " + split[5] + " SEGUNDOS (" + split[6] + ")");
-        avisar(productor, "RESUMEN", split[2], split[3], split[4] + "#" + split[5] + "#" + split[6]);
+        avisar(productor, dbmg, "RESUMEN", split[2], split[3], split[4] + "#" + split[5] + "#" + split[6]);
     }
 
     //--------------------------------------------------------------------------------------------------------------------------------
-    //GUARDA EN LA BBDD EL ESTADO DE UNA ESTACION. UN FALLO AL GUARDAR NO PARA NADA
+    //GUARDAR EN LA BBDD. UN FALLO AL GUARDAR NO PARA NADA: SE AVISA POR PANTALLA Y SE SIGUE
+
+    //ESTADO, INDICADORES, IP Y LITROS DE UNA ESTACION
     public void guardarEstado(Estacion e){
         try{
-            dbmg.actualizarEstado(e.idEstacion, e.estadoParaGuardar());
+            dbmg.guardarEstacion(e);
         }catch(SQLException ex){
             System.err.println("NO SE HA PODIDO GUARDAR EL ESTADO DE LA ESTACION " + e.idEstacion + " EN LA BBDD!!");
             System.err.println("Error: " + ex.toString());
         }
     }
 
+    //RIEGO EN CURSO DE UNA ESTACION (RESERVA, INICIADO Y CADA DATOS)
+    public void guardarRiego(Estacion e, Riego riego){
+        try{
+            dbmg.guardarRiego(e.idEstacion, riego);
+        }catch(SQLException ex){
+            System.err.println("NO SE HA PODIDO GUARDAR EL RIEGO DE LA ESTACION " + e.idEstacion + " EN LA BBDD!!");
+            System.err.println("Error: " + ex.toString());
+        }
+    }
+
+    public void borrarRiego(String id_estacion, String id_peticion){
+        try{
+            dbmg.borrarRiego(id_estacion, id_peticion);
+        }catch(SQLException ex){
+            System.err.println("NO SE HA PODIDO BORRAR EL RIEGO DE LA ESTACION " + id_estacion + " DE LA BBDD!!");
+            System.err.println("Error: " + ex.toString());
+        }
+    }
+
+    //ESTACION QUE LE ESTA REGANDO AL OPERARIO (NULL: NINGUNA). CENTRAL Y WS NO SON OPERARIOS
+    public void estacionOperario(String id_operario, String id_estacion){
+        if(!esOperario(id_operario)){
+            return;
+        }
+        try{
+            dbmg.estacionOperario(id_operario, id_estacion);
+        }catch(SQLException ex){
+            System.err.println("NO SE HA PODIDO GUARDAR LA ESTACION DEL OPERARIO " + id_operario + " EN LA BBDD!!");
+            System.err.println("Error: " + ex.toString());
+        }
+    }
+
+    //CENTRAL (SU MENU O SU PANEL) Y WS (RIEGO MANUAL DEL ENGINE) PIDEN RIEGOS, PERO NO SON OPERARIOS: NO SE GUARDAN EN operarios
+    public static boolean esOperario(String id_operario){
+        return !id_operario.equals("CENTRAL") && !id_operario.equals("WS");
+    }
+
     //--------------------------------------------------------------------------------------------------------------------------------
     //ENVIA UNA RESPUESTA AL OPERARIO POR respuestas-fo Y LA MUESTRA EN CENTRAL (LA GUIA PIDE VER LOS PASOS EN LOS DOS SITIOS)
+    //ADEMAS LA GUARDA COMO ULTIMO MENSAJE DEL OPERARIO EN LA BD, Y SI ES UN DENEGADO, LO AUDITA
     //  tipo:  PASO, AUTORIZADO, DENEGADO O RESUMEN
     //  resto: EL TEXTO DEL PASO, EL MOTIVO DEL DENEGADO O "VOLUMEN#DURACION#MOTIVO" DEL RESUMEN (NULL EN EL AUTORIZADO)
-    //ES static PARA QUE LO USEN TAMBIEN Hilo_Central Y Hilo_Latido
-    public static void avisar(ProductorKafka productor, String tipo, String id_peticion, String id_operario, String resto){
+    //ES static PARA QUE LO USEN TAMBIEN Hilo_Central, Hilo_Latido Y Ordenes
+    public static void avisar(ProductorKafka productor, DatabaseManager dbmg, String tipo, String id_peticion, String id_operario, String resto){
         String cadena = tipo + "#" + id_peticion + "#" + id_operario;
         if(resto != null){
             cadena = cadena + "#" + resto;
@@ -268,6 +339,36 @@ public class Hilo_Kafka_Central extends Thread{
         }
 
         productor.enviar("respuestas-fo", null, cadena);
+
+        //LOS DENEGADOS SE AUDITAN AQUI: SALEN DE VARIOS SITIOS (PETICION, RECHAZADO DEL ENGINE, RESERVA SIN INICIADO...)
+        if(tipo.equals("DENEGADO")){
+            Auditoria.registrar(id_operario, null, "PETICION_DENEGADA", Auditoria.AVISO, resto + " (PETICION " + corto(id_peticion) + ")");
+        }
+
+        //EL MISMO TEXTO QUE ENSEÑA EL FO, PARA LA COLUMNA ultimo_mensaje
+        if(esOperario(id_operario)){
+            String mensaje;
+            switch(tipo){
+                case "AUTORIZADO":
+                    mensaje = "RIEGO AUTORIZADO";
+                break;
+                case "DENEGADO":
+                    mensaje = "RIEGO DENEGADO POR: " + resto;
+                break;
+                case "RESUMEN":
+                    String[] r = resto.split("#");
+                    mensaje = "RIEGO TERMINADO: " + r[0] + " LITROS EN " + r[1] + " SEGUNDOS (" + r[2] + ")";
+                break;
+                default:
+                    mensaje = resto;
+            }
+            try{
+                dbmg.mensajeOperario(id_operario, mensaje);
+            }catch(SQLException e){
+                System.err.println("NO SE HA PODIDO GUARDAR EL ULTIMO MENSAJE DEL OPERARIO " + id_operario + " EN LA BBDD!!");
+                System.err.println("Error: " + e.toString());
+            }
+        }
     }
 
     //LOS 8 PRIMEROS CARACTERES DEL ID DE LA PETICION, PARA QUE LOS MENSAJES DE CENTRAL SE LEAN MEJOR

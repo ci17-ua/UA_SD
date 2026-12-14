@@ -1,6 +1,8 @@
 package com.watermanagement.central;
 
-//RIEGO DE UNA ESTACION, VISTO DESDE CENTRAL: LO QUE HACE FALTA PARA CONTESTAR AL OPERARIO Y PARA EL PANEL
+import com.watermanagement.central.db.EsquemaBD;
+
+//RIEGO DE UNA ESTACION, VISTO DESDE CENTRAL: LO QUE HACE FALTA PARA CONTESTAR AL OPERARIO, PARA EL PANEL Y PARA LA TABLA riegos_en_curso
 public class Riego {
     public String idPeticion;
     public String idOperario;
@@ -9,6 +11,7 @@ public class Riego {
     public boolean confirmado;  //FALSE HASTA QUE LLEGA INICIADO (O EL PRIMER DATOS)
     public double caudal;       //L/MIN DEL ULTIMO DATOS
     public double volumen;      //LITROS ACUMULADOS DEL ULTIMO DATOS
+    public String inicio;       //CUANDO SE RESERVO (O SE RECONSTRUYO), EN EL FORMATO DE LA BD: COLUMNA inicio DE riegos_en_curso
 
     public Riego(String idPeticion, String idOperario, int duracion){
         this.idPeticion = idPeticion;
@@ -18,5 +21,6 @@ public class Riego {
         this.confirmado = false;
         this.caudal = 0;
         this.volumen = 0;
+        this.inicio = EsquemaBD.ahora();
     }
 }

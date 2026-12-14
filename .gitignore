@@ -6,6 +6,8 @@ dependency-reduced-pom.xml
 # La base de datos local
 *.db
 
+# El documento con los datos de la auditoria
+auditoria.jsonl
 # Los ficheros de progreso del riego que deja el Engine en las pruebas
 riego-*.txt
 

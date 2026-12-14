@@ -1,12 +1,15 @@
 package com.watermanagement.central;
 
+import java.sql.SQLException;
 import java.util.*;
 
+import com.watermanagement.central.db.DatabaseManager;
 import com.watermanagement.central.kafka.ProductorKafka;
 
-//HILO QUE CADA 2 SEGUNDOS PUBLICA EN estado-estaciones:
-//  - LATIDO: PARA QUE LOS FO SEPAN QUE CENTRAL SIGUE VIVA (AUNQUE NO HAYA NINGUNA ESTACION)
-//  - ESTADO#ID_ESTACION#UBICACION#ESTADO: UNO POR ESTACION, PARA LA LISTA DE ESTACIONES DE LOS FO
+//HILO QUE CADA 2 SEGUNDOS:
+//  - PUBLICA EN estado-estaciones UN LATIDO, PARA QUE LOS FO SEPAN QUE CENTRAL SIGUE VIVA (AUNQUE NO HAYA NINGUNA ESTACION),
+//    Y UN ESTADO#ID_ESTACION#UBICACION#ESTADO POR ESTACION, PARA LA LISTA DE ESTACIONES DE LOS FO
+//  - GUARDA EL LATIDO EN LA TABLA sistema (central_latido), PARA QUE API_Central SEPA QUE CENTRAL SIGUE VIVA
 //Y CADA MEDIO SEGUNDO DENIEGA LOS RIEGOS RESERVADOS QUE LLEVAN MAS DE 5 SEGUNDOS SIN INICIADO (ENGINE CAIDO O LENTO)
 public class Hilo_Latido extends Thread{
 
@@ -15,10 +18,12 @@ public class Hilo_Latido extends Thread{
 
     public Map<String, Estacion> registro;
     public ProductorKafka productor;
+    public DatabaseManager dbmg;
 
-    public Hilo_Latido(Map<String, Estacion> registro, ProductorKafka productor){
+    public Hilo_Latido(Map<String, Estacion> registro, ProductorKafka productor, DatabaseManager dbmg){
         this.registro = registro;
         this.productor = productor;
+        this.dbmg = dbmg;
     }
 
     public void run(){
@@ -36,7 +41,13 @@ public class Hilo_Latido extends Thread{
                     riego = e.reservaCaducada(MAX_SIN_INICIADO);
                     if(riego != null){
                         System.out.println("LA ESTACION " + e.idEstacion + " NO HA RESPONDIDO A LA ORDEN DE RIEGO EN 5 SEGUNDOS");
-                        Hilo_Kafka_Central.avisar(productor, "DENEGADO", riego.idPeticion, riego.idOperario, "ESTACION_NO_RESPONDE");
+                        try{
+                            dbmg.borrarRiego(e.idEstacion, riego.idPeticion);
+                        }catch(SQLException ex){
+                            System.err.println("NO SE HA PODIDO BORRAR EL RIEGO DE LA ESTACION " + e.idEstacion + " DE LA BBDD!!");
+                            System.err.println("Error: " + ex.toString());
+                        }
+                        Hilo_Kafka_Central.avisar(productor, dbmg, "DENEGADO", riego.idPeticion, riego.idOperario, "ESTACION_NO_RESPONDE");
                     }
                 }
 
@@ -47,6 +58,14 @@ public class Hilo_Latido extends Thread{
                     productor.enviar("estado-estaciones", null, "LATIDO");
                     for(Estacion e : registro.values()){
                         productor.enviar("estado-estaciones", null, "ESTADO#" + e.idEstacion + "#" + e.ubicacion + "#" + e.getEstado());
+                    }
+
+                    //LATIDO EN LA BD: SI LA BD FALLA, EL LATIDO DE KAFKA SIGUE SALIENDO
+                    try{
+                        dbmg.guardarSistema("central_latido", "OK");
+                    }catch(SQLException ex){
+                        System.err.println("NO SE HA PODIDO GUARDAR EL LATIDO DE CENTRAL EN LA BBDD!!");
+                        System.err.println("Error: " + ex.toString());
                     }
                 }
 

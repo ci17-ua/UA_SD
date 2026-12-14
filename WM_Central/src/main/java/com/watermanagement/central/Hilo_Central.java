@@ -4,6 +4,7 @@ import java.net.*;
 import java.sql.SQLException;
 import java.util.*;
 
+import com.watermanagement.central.auditoria.Auditoria;
 import com.watermanagement.central.db.DatabaseManager;
 import com.watermanagement.central.kafka.ProductorKafka;
 
@@ -16,6 +17,7 @@ public class Hilo_Central extends Thread{
     public Map<String, Estacion> registro;
     public ProductorKafka productor; //PARA ENVIAR PARAR Y BLOQUEAR AL ENGINE Y PASO AL OPERARIO
     public Estacion estacion; //ESTACION QUE HA CONECTADO ESTE HILO (NULL HASTA QUE SE AUTENTICA)
+    public String ip;         //IP DEL MONITOR QUE SE HA CONECTADO (PARA LA BD Y LA AUDITORIA)
 
     public Hilo_Central(Socket socket_cliente, DatabaseManager dbmg, Map<String, Estacion> registro, ProductorKafka productor){
         this.socket_cliente = socket_cliente;
@@ -23,6 +25,7 @@ public class Hilo_Central extends Thread{
         this.registro = registro;
         this.productor = productor;
         this.estacion = null;
+        this.ip = socket_cliente.getInetAddress().getHostAddress();
     }
 
     //CADA MENSAJE VIAJA EN UNA TRAMA <STX><DATOS><ETX><LRC> Y SE CONFIRMA CON ACK O NACK (CLASE Trama)
@@ -60,6 +63,7 @@ public class Hilo_Central extends Thread{
                     split = cadena.split("#");
                     if(!split[0].equals("AUTENTICAR")){
                         System.out.println("MENSAJE INVALIDO DESPUES DEL ALTA: " + cadena);
+                        Auditoria.registrar("DESCONOCIDO", ip, "AUTENTICACION_KO", Auditoria.AVISO, "MENSAJE_INVALIDO: " + cadena);
                         escribeSocket(socket_cliente, "KO#MENSAJE_INVALIDO");
                         break;
                     }
@@ -72,6 +76,7 @@ public class Hilo_Central extends Thread{
 
                 default:
                     System.out.println("MENSAJE INVALIDO: " + cadena);
+                    Auditoria.registrar("DESCONOCIDO", ip, "AUTENTICACION_KO", Auditoria.AVISO, "MENSAJE_INVALIDO: " + cadena);
                     escribeSocket(socket_cliente, "KO#MENSAJE_INVALIDO");
             }
 
@@ -89,12 +94,14 @@ public class Hilo_Central extends Thread{
         }finally{
             if(estacion != null){
                 estacion.desconectar();
+                guardarEstado();
                 System.out.println("LA ESTACION " + estacion.idEstacion + " SE HA DESCONECTADO");
+                Auditoria.registrar(estacion.idEstacion, ip, "DESCONEXION", Auditoria.AVISO, null);
 
                 //SI ESTABA REGANDO, SE AVISA AL OPERARIO. EL ENGINE, SIN MONITOR, PARA SOLO Y ENVIA SU FIN (Y CON EL, EL RESUMEN)
                 Riego riego = estacion.getRiego();
                 if(riego != null){
-                    Hilo_Kafka_Central.avisar(productor, "PASO", riego.idPeticion, riego.idOperario,
+                    Hilo_Kafka_Central.avisar(productor, dbmg, "PASO", riego.idPeticion, riego.idOperario,
                                               "SE HA PERDIDO LA CONEXION CON LA ESTACION " + estacion.idEstacion);
                 }
             }
@@ -112,11 +119,13 @@ public class Hilo_Central extends Thread{
     public boolean alta(String[] split) throws IOException{
         //MENSAJE MAL FORMADO
         if(split.length != 3){
+            Auditoria.registrar("DESCONOCIDO", ip, "ALTA_KO", Auditoria.AVISO, "MENSAJE_INVALIDO");
             escribeSocket(socket_cliente, "KO#MENSAJE_INVALIDO");
             return false;
         }
 
-        Estacion e = new Estacion(split[1], split[2], false, EstadoWS.DESCONECTADA);
+        //HASTA LA CAPA 5 EL ALTA LA HACE CENTRAL; DESPUES, WM_Registry
+        Estacion e = new Estacion(split[1], split[2]);
 
         //YA REGISTRADA
         //putIfAbsent COMPRUEBA Y AÑADE A LA VEZ: DEVUELVE NULL SI LA HA AÑADIDO O LA ESTACION QUE YA ESTABA
@@ -134,11 +143,13 @@ public class Hilo_Central extends Thread{
             registro.remove(split[1], e);
             System.err.println("NO SE HA PODIDO INSERTAR LA ESTACION EN LA BBDD!!");
             System.err.println("Error: " + ex.toString());
+            Auditoria.registrar(split[1], ip, "ALTA_KO", Auditoria.ERROR, "ERROR_BD: " + ex.getMessage());
             escribeSocket(socket_cliente, "KO#ERROR_BD");
             return false;
         }
 
         System.out.println("SE HA REGISTRADO CORRECTAMENTE LA ESTACION " + split[1] + " EN " + split[2]);
+        Auditoria.registrar(split[1], ip, "ALTA", Auditoria.INFO, split[2]);
         escribeSocket(socket_cliente, "OK");
         return true;
     }
@@ -149,6 +160,7 @@ public class Hilo_Central extends Thread{
     public void autenticar(String[] split) throws IOException{
         //MENSAJE MAL FORMADO
         if(split.length != 2){
+            Auditoria.registrar("DESCONOCIDO", ip, "AUTENTICACION_KO", Auditoria.AVISO, "MENSAJE_INVALIDO");
             escribeSocket(socket_cliente, "KO#MENSAJE_INVALIDO");
             return;
         }
@@ -158,14 +170,16 @@ public class Hilo_Central extends Thread{
         //NO REGISTRADA
         if(e == null){
             System.out.println("LA ESTACION " + split[1] + " NO ESTA REGISTRADA");
+            Auditoria.registrar(split[1], ip, "AUTENTICACION_KO", Auditoria.AVISO, "NO_REGISTRADA");
             escribeSocket(socket_cliente, "KO#NO_REGISTRADA");
             return;
         }
 
         //YA CONECTADA
-        //autenticar() COMPRUEBA Y CAMBIA EL ESTADO A LA VEZ
-        if(!e.autenticar()){
+        //autenticar() COMPRUEBA Y CAMBIA EL ESTADO A LA VEZ, Y GUARDA LA IP DEL MONITOR
+        if(!e.autenticar(ip)){
             System.out.println("YA HAY UNA ESTACION " + split[1] + " CONECTADA");
+            Auditoria.registrar(split[1], ip, "AUTENTICACION_KO", Auditoria.AVISO, "YA_CONECTADA");
             escribeSocket(socket_cliente, "KO#YA_CONECTADA");
             return;
         }
@@ -174,7 +188,8 @@ public class Hilo_Central extends Thread{
         estacion = e;
         guardarEstado();
 
-        System.out.println("AUTENTICACION CORRECTA DE " + split[1] + ": " + e.getEstado());
+        System.out.println("AUTENTICACION CORRECTA DE " + split[1] + " DESDE " + ip + ": " + e.getEstado());
+        Auditoria.registrar(split[1], ip, "AUTENTICACION_OK", Auditoria.INFO, e.getEstado().name());
         escribeSocket(socket_cliente, "OK");
 
         //UN ENGINE REINICIADO NO RECUERDA QUE ESTABA BLOQUEADO (NO LEE LAS ORDENES ANTIGUAS): SE LE VUELVE A DECIR
@@ -209,6 +224,7 @@ public class Hilo_Central extends Thread{
                     if(estacion.marcarFuga()){
                         System.out.println("LA ESTACION " + estacion.idEstacion + " TIENE UNA FUGA O UNA AVERIA!!");
                         guardarEstado();
+                        Auditoria.registrar(estacion.idEstacion, ip, "FUGA", Auditoria.ERROR, null);
 
                         //SI ESTABA REGANDO, SE PARA EL RIEGO Y SE AVISA AL OPERARIO
                         //(SI EL ENGINE ESTA VIVO, PARA Y ENVIA FIN; SI ESTA CAIDO, ENVIARA EL FIN AL VOLVER)
@@ -216,7 +232,7 @@ public class Hilo_Central extends Thread{
                         if(riego != null){
                             productor.enviar("ordenes-ws", estacion.idEstacion, "PARAR#" + estacion.idEstacion + "#FUGA");
                             System.out.println("ORDEN PARAR ENVIADA A " + estacion.idEstacion);
-                            Hilo_Kafka_Central.avisar(productor, "PASO", riego.idPeticion, riego.idOperario,
+                            Hilo_Kafka_Central.avisar(productor, dbmg, "PASO", riego.idPeticion, riego.idOperario,
                                                       "LA ESTACION " + estacion.idEstacion + " TIENE UNA FUGA O UNA AVERIA: SE PARA EL RIEGO");
                         }
                     }
@@ -227,6 +243,7 @@ public class Hilo_Central extends Thread{
                     if(estacion.fugaResuelta()){
                         System.out.println("LA ESTACION " + estacion.idEstacion + " SE HA RECUPERADO: " + estacion.getEstado());
                         guardarEstado();
+                        Auditoria.registrar(estacion.idEstacion, ip, "FUGA_RESUELTA", Auditoria.INFO, estacion.getEstado().name());
 
                         //EL ENGINE PUEDE HABERSE REINICIADO: SI ESTA BLOQUEADA, SE LE VUELVE A DECIR
                         if(estacion.estaBloqueada()){
@@ -254,10 +271,10 @@ public class Hilo_Central extends Thread{
     }
 
     //--------------------------------------------------------------------------------------------------------------------------------
-    //GUARDA EN LA BBDD EL ESTADO DE LA ESTACION. UN FALLO AL GUARDAR NO CORTA LA CONEXION
+    //GUARDA EN LA BBDD EL ESTADO DE LA ESTACION (CON SUS INDICADORES Y SU IP). UN FALLO AL GUARDAR NO CORTA LA CONEXION
     public void guardarEstado(){
         try{
-            dbmg.actualizarEstado(estacion.idEstacion, estacion.estadoParaGuardar());
+            dbmg.guardarEstacion(estacion);
         }catch(SQLException e){
             System.err.println("NO SE HA PODIDO GUARDAR EL ESTADO DE LA ESTACION " + estacion.idEstacion + " EN LA BBDD!!");
             System.err.println("Error: " + e.toString());

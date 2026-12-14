@@ -1,39 +1,71 @@
+
 package com.watermanagement.central;
 
-//ESTACION VISTA DESDE CENTRAL: SU ESTADO, SI ESTA BLOQUEADA Y SU RIEGO
+import com.watermanagement.central.db.EsquemaBD;
+
+//ESTACION VISTA DESDE CENTRAL: SU ESTADO, SUS CUATRO INDICADORES Y SU RIEGO
 //LA COMPARTEN TODOS LOS HILOS DE CENTRAL (UN Hilo_Central POR MONITOR, EL DE KAFKA, EL DEL LATIDO, EL MENU Y EL PANEL WEB):
 //POR ESO TODOS LOS METODOS QUE LEEN O CAMBIAN SU ESTADO SON synchronized
+//
+//EL ESTADO ES EL ESTADO REAL (EL COLOR DEL FRONT). LOS INDICADORES SON INDEPENDIENTES Y EXPLICAN EL MOTIVO:
+//  - bloqueada:       BLOQUEADA DESDE CENTRAL (MENU O PANEL)
+//  - alertaClima:     PARADA POR UNA ALERTA DE CLIMA DE WM_W (CAPA 3)
+//  - clavesRevocadas: CENTRAL LE HA REVOCADO LAS CLAVES Y ESPERA QUE SE VUELVA A AUTENTICAR (CAPA 8)
+//  - errorCifrado:    CENTRAL NO ENTIENDE SUS MENSAJES (CAPA 7). NO CAMBIA EL ESTADO
+//CON CUALQUIERA DE LOS TRES PRIMEROS ACTIVO, LA ESTACION ESTA FUERA DE SERVICIO (fueraDeServicio())
+//TODO SE GUARDA EN LA BD CON DatabaseManager.guardarEstacion
 public class Estacion{
 
     public final String idEstacion;
     public final String ubicacion;
     public EstadoWS estado;
     public boolean bloqueada;
+    public boolean alertaClima;
+    public boolean clavesRevocadas;
+    public boolean errorCifrado;
+    public String ip;              //IP DESDE LA QUE SE AUTENTICO SU MONITOR POR ULTIMA VEZ (NULL SI NUNCA)
     public Riego riegoActual;
-    public double litrosTotales;   //AGUA SUMINISTRADA EN LOS RIEGOS TERMINADOS DESDE QUE ARRANCO CENTRAL (PARA EL PANEL)
+    public double litrosTotales;   //AGUA SUMINISTRADA EN LOS RIEGOS TERMINADOS (SE GUARDA EN LA BD: SOBREVIVE A LOS REINICIOS)
 
-    public Estacion(String idEstacion, String ubicacion, boolean bloqueada, EstadoWS estado){
+    //ESTACION SIN INDICADORES Y DESCONECTADA: LA DE UN ALTA NUEVA. AL CARGARLAS DE LA BD, DatabaseManager RELLENA LO DEMAS
+    public Estacion(String idEstacion, String ubicacion){
         this.idEstacion = idEstacion;
         this.ubicacion = ubicacion;
-        this.bloqueada = bloqueada;
-        this.estado = estado;
+        this.estado = EstadoWS.DESCONECTADA;
+        this.bloqueada = false;
+        this.alertaClima = false;
+        this.clavesRevocadas = false;
+        this.errorCifrado = false;
+        this.ip = null;
         this.riegoActual = null;
         this.litrosTotales = 0;
     }
 
-    //AUTENTICAR: SI LA ESTACION NO ESTA YA CONECTADA, LA CONECTA (DISPONIBLE, O FUERA_DE_SERVICIO SI ESTA BLOQUEADA)
+    //TRUE SI ALGUN MOTIVO LA DEJA FUERA DE SERVICIO (BLOQUEO, CLIMA O CLAVES REVOCADAS)
+    //AL AUTENTICARSE, AL RESOLVER UNA FUGA O AL TERMINAR UN RIEGO, PASA A FUERA_DE_SERVICIO EN VEZ DE A DISPONIBLE
+    public synchronized boolean fueraDeServicio(){
+        return bloqueada || alertaClima || clavesRevocadas;
+    }
+
+    //ESTADO AL QUE VUELVE CUANDO NO ESTA REGANDO NI EN FUGA
+    private EstadoWS estadoLibre(){
+        if(fueraDeServicio()){
+            return EstadoWS.FUERA_DE_SERVICIO;
+        }
+        return EstadoWS.DISPONIBLE;
+    }
+
+    //AUTENTICAR: SI LA ESTACION NO ESTA YA CONECTADA, LA CONECTA (DISPONIBLE, O FUERA_DE_SERVICIO SI HAY ALGUN MOTIVO)
     //COMPRUEBA Y CAMBIA EL ESTADO A LA VEZ, ASI DOS MONITORS CON EL MISMO ID NO PUEDEN CONECTARSE A LA VEZ
+    //ip: LA DEL MONITOR QUE SE ACABA DE AUTENTICAR
     //TRUE: AUTENTICACION CORRECTA
     //FALSE: YA HABIA UNA ESTACION CON ESE ID CONECTADA
-    public synchronized boolean autenticar(){
+    public synchronized boolean autenticar(String ip){
         if(estado != EstadoWS.DESCONECTADA){
             return false;
         }
-        if(bloqueada){
-            estado = EstadoWS.FUERA_DE_SERVICIO;
-        }else{
-            estado = EstadoWS.DISPONIBLE;
-        }
+        this.ip = ip;
+        estado = estadoLibre();
         return true;
     }
 
@@ -53,33 +85,15 @@ public class Estacion{
         return true;
     }
 
-    //VIDA CON OK DESPUES DE UNA FUGA: VUELVE A DISPONIBLE (O A FUERA_DE_SERVICIO SI ESTA BLOQUEADA)
+    //VIDA CON OK DESPUES DE UNA FUGA: VUELVE A DISPONIBLE (O A FUERA_DE_SERVICIO SI HAY ALGUN MOTIVO)
     //TRUE: SE HA RESUELTO LA FUGA
     //FALSE: NO HABIA FUGA QUE RESOLVER
     public synchronized boolean fugaResuelta(){
         if(estado != EstadoWS.FUGA){
             return false;
         }
-        if(bloqueada){
-            estado = EstadoWS.FUERA_DE_SERVICIO;
-        }else{
-            estado = EstadoWS.DISPONIBLE;
-        }
+        estado = estadoLibre();
         return true;
-    }
-
-    //ESTADO QUE SE GUARDA EN LA BBDD
-    //  - BLOQUEADA: SIEMPRE FUERA_DE_SERVICIO, AUNQUE EN PANTALLA SE VEA FUGA
-    //  - DESCONECTADA (SOLO PASA AL ACTIVARLA DESDE EL MENU): DISPONIBLE
-    //  - EN OTRO CASO: EL ESTADO REAL
-    public synchronized EstadoWS estadoParaGuardar(){
-        if(bloqueada){
-            return EstadoWS.FUERA_DE_SERVICIO;
-        }
-        if(estado == EstadoWS.DESCONECTADA){
-            return EstadoWS.DISPONIBLE;
-        }
-        return estado;
     }
 
     public synchronized EstadoWS getEstado(){
@@ -103,6 +117,10 @@ public class Estacion{
         return litrosTotales;
     }
 
+    public synchronized String getIp(){
+        return ip;
+    }
+
     //--------------------------------------------------------------------------------------------------------------------------------
     //ORDENES DE CENTRAL (MENU Y PANEL WEB): BLOQUEAR Y ACTIVAR
 
@@ -123,8 +141,8 @@ public class Estacion{
         return true;
     }
 
-    //ACTIVAR: QUITA EL BLOQUEO. SI ESTABA FUERA_DE_SERVICIO VUELVE A DISPONIBLE
-    //SI ESTA EN FUGA O DESCONECTADA SE QUEDA COMO ESTA: PASA A DISPONIBLE AL RESOLVERSE LA FUGA O AL AUTENTICARSE
+    //ACTIVAR: QUITA EL BLOQUEO. SI ESTABA FUERA_DE_SERVICIO VUELVE A DISPONIBLE, SALVO QUE SIGA HABIENDO OTRO MOTIVO (CLIMA O CLAVES)
+    //SI ESTA EN FUGA O DESCONECTADA SE QUEDA COMO ESTA: CAMBIA AL RESOLVERSE LA FUGA O AL AUTENTICARSE
     //TRUE: SE HA ACTIVADO
     //FALSE: NO ESTABA BLOQUEADA
     public synchronized boolean activar(){
@@ -133,7 +151,7 @@ public class Estacion{
         }
         bloqueada = false;
         if(estado == EstadoWS.FUERA_DE_SERVICIO){
-            estado = EstadoWS.DISPONIBLE;
+            estado = estadoLibre();
         }
         return true;
     }
@@ -172,6 +190,7 @@ public class Estacion{
             return null;
         }
         riegoActual.confirmado = true;
+        riegoActual.inicio = EsquemaBD.ahora();
         if(estado == EstadoWS.DISPONIBLE){
             estado = EstadoWS.REGANDO;
         }
@@ -200,7 +219,7 @@ public class Estacion{
     }
 
     //FIN O RECHAZADO: QUITA EL RIEGO SI ES ESA PETICION (UN FIN ANTIGUO NO BORRA UN RIEGO NUEVO)
-    //SOLO SI ESTABA REGANDO VUELVE A DISPONIBLE (O A FUERA_DE_SERVICIO SI ESTA BLOQUEADA). LA FUGA LA DECIDE EL MONITOR
+    //SOLO SI ESTABA REGANDO VUELVE A DISPONIBLE (O A FUERA_DE_SERVICIO SI HAY ALGUN MOTIVO). LA FUGA LA DECIDE EL MONITOR
     //DEVUELVE EL RIEGO QUITADO, O NULL SI NO ERA EL DE ESTA ESTACION
     public synchronized Riego terminarRiego(String idPeticion){
         if(riegoActual == null || !riegoActual.idPeticion.equals(idPeticion)){
@@ -209,11 +228,7 @@ public class Estacion{
         Riego riego = riegoActual;
         riegoActual = null;
         if(estado == EstadoWS.REGANDO){
-            if(bloqueada){
-                estado = EstadoWS.FUERA_DE_SERVICIO;
-            }else{
-                estado = EstadoWS.DISPONIBLE;
-            }
+            estado = estadoLibre();
         }
         return riego;
     }

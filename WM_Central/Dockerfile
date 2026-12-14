@@ -38,6 +38,7 @@ COPY --from=builder /build/target/WM_Central-1.0-SNAPSHOT.jar WM_Central.jar
 # La BBDD va en /data, que es un volumen: asi sobrevive aunque se borre
 # y se vuelva a crear el contenedor (Central recupera las estaciones).
 ENV WM_DB_PATH=/data/watermanagement.db
+ENV WM_AUDITORIA_PATH=/data/auditoria.jsonl
 VOLUME ["/data"]
 
 # Puertos de Central (informativos: se publican con -p):

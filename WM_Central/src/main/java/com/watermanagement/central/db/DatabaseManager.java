@@ -5,87 +5,212 @@ import java.util.*;
 
 import com.watermanagement.central.*;
 
-//BASE DE DATOS SQLITE DE CENTRAL: TABLAS estaciones Y operarios (EXPLICADAS EN docs/DB.md)
+//LO QUE CENTRAL LEE Y ESCRIBE EN LA BASE DE DATOS COMPARTIDA (TABLAS EXPLICADAS EN docs/DB.md)
+//LAS TABLAS LAS CREA EsquemaBD, LA MISMA CLASE QUE USAN WM_Registry Y API_Central
+//CENTRAL ESCRIBE: EL ESTADO DE LAS ESTACIONES, LOS RIEGOS EN CURSO, LOS OPERARIOS Y SUS CLAVES DE LA TABLA sistema
+//(LA AUDITORIA LA ESCRIBE LA CLASE Auditoria)
 //CADA METODO ABRE SU PROPIA CONEXION Y LA CIERRA AL TERMINAR (try-with-resources): ASI LA PUEDEN USAR VARIOS HILOS A LA VEZ
 //LOS VALORES SIEMPRE VAN EN UN PreparedStatement, NUNCA PEGADOS AL TEXTO DE LA CONSULTA
 public class DatabaseManager{
 
-    private final String url;
+    private final String ruta;
 
     //ruta: EL FICHERO DE LA BASE DE DATOS (SI NO EXISTE, SQLITE LO CREA)
     public DatabaseManager(String ruta){
-        this.url = "jdbc:sqlite:" + ruta;
+        this.ruta = ruta;
     }
 
+    public String getRuta(){
+        return ruta;
+    }
+
+    //busy_timeout INCLUIDO: OTRO MODULO PUEDE ESTAR ESCRIBIENDO EN LA MISMA BD
     private Connection conectar() throws SQLException{
-        return DriverManager.getConnection(url);
+        return EsquemaBD.conectar(ruta);
     }
 
-    //CREA LAS TABLAS SI NO EXISTEN (LA PRIMERA VEZ QUE ARRANCA CENTRAL)
+    //------------------------------------------------------------------------------------------------------------------------------------
+    //ARRANQUE
+
+    //CREA LAS TABLAS QUE FALTEN Y COMPRUEBA QUE LA BD NO ES LA DE LA RELEASE 1
+    //(CREATE TABLE IF NOT EXISTS NO AÑADE COLUMNAS A UNA TABLA QUE YA EXISTE: CON LA BD ANTIGUA, CADA UPDATE FALLARIA)
     public void crearTablas() throws SQLException{
-        String consulta_estaciones = "CREATE TABLE IF NOT EXISTS estaciones(" +
-                                     "id TEXT PRIMARY KEY," +
-                                     "ubicacion TEXT NOT NULL," +
-                                     "estado TEXT NOT NULL) STRICT;";
-        String consulta_operarios = "CREATE TABLE IF NOT EXISTS operarios(" +
-                                    "id TEXT PRIMARY KEY) STRICT;";
+        EsquemaBD.crear(ruta);
 
         try(Connection conn = conectar();
-            PreparedStatement ps = conn.prepareStatement(consulta_estaciones);
-            PreparedStatement ps2 = conn.prepareStatement(consulta_operarios)){
+            PreparedStatement ps = conn.prepareStatement("SELECT bloqueada, alerta_clima, litros_totales FROM estaciones LIMIT 0")){
+            ps.executeQuery().close();
+        }catch(SQLException e){
+            throw new SQLException("LA BASE DE DATOS " + ruta + " ES DE LA RELEASE 1: HAY QUE EMPEZAR CON UNA VACIA (" + e.getMessage() + ")");
+        }
+    }
+
+    //AL ARRANCAR CENTRAL NINGUNA ESTACION ESTA CONECTADA TODAVIA Y NINGUN RIEGO ESTA CONFIRMADO:
+    //  - TODAS LAS ESTACIONES PASAN A DESCONECTADA (Y SIN ERROR DE CIFRADO) HASTA QUE SE AUTENTIQUE SU MONITOR
+    //  - SE BORRAN LOS RIEGOS EN CURSO: SI ALGUNO SIGUE, SUS DATOS LO RECONSTRUYEN (Estacion.actualizarTelemetria)
+    public void prepararArranque() throws SQLException{
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement("UPDATE estaciones SET estado = 'DESCONECTADA', error_cifrado = 0, actualizado = ?");
+            PreparedStatement ps2 = conn.prepareStatement("DELETE FROM riegos_en_curso")){
+            ps.setString(1, EsquemaBD.ahora());
             ps.executeUpdate();
             ps2.executeUpdate();
         }
     }
 
-    //ALTA DE UNA ESTACION NUEVA (EMPIEZA DISPONIBLE)
+    //CARGA LAS ESTACIONES AL ARRANCAR CENTRAL, CON SUS INDICADORES Y SUS LITROS (TODAS DESCONECTADAS)
+    public List<Estacion> cargarEstaciones() throws SQLException{
+        List<Estacion> lista = new ArrayList<>();
+        String consulta = "SELECT id, ubicacion, bloqueada, alerta_clima, claves_revocadas, ip, litros_totales FROM estaciones";
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement(consulta);
+            ResultSet rs = ps.executeQuery()){
+            while(rs.next()){
+                Estacion e = new Estacion(rs.getString("id"), rs.getString("ubicacion"));
+                e.bloqueada = rs.getInt("bloqueada") == 1;
+                e.alertaClima = rs.getInt("alerta_clima") == 1;
+                e.clavesRevocadas = rs.getInt("claves_revocadas") == 1;
+                e.ip = rs.getString("ip");
+                e.litrosTotales = rs.getDouble("litros_totales");
+                lista.add(e);
+            }
+        }
+        return lista;
+    }
+
+    //------------------------------------------------------------------------------------------------------------------------------------
+    //TABLA estaciones
+
+    //ALTA DE UNA ESTACION NUEVA (EMPIEZA DESCONECTADA: PASA A DISPONIBLE AL AUTENTICARSE)
+    //HASTA LA CAPA 5 LA HACE CENTRAL CON EL ALTA DEL SOCKET; DESPUES, WM_Registry
     public void insertarEstacion(Estacion estacion) throws SQLException{
-        String consulta = "INSERT INTO estaciones (id, ubicacion, estado) VALUES (?, ?, ?)";
+        String consulta = "INSERT INTO estaciones (id, ubicacion) VALUES (?, ?)";
         try(Connection conn = conectar();
             PreparedStatement ps = conn.prepareStatement(consulta)){
             ps.setString(1, estacion.idEstacion);
             ps.setString(2, estacion.ubicacion);
-            ps.setString(3, EstadoWS.DISPONIBLE.name());
             ps.executeUpdate();
         }
     }
 
-    //GUARDA EL ULTIMO ESTADO CONOCIDO DE UNA ESTACION
-    public void actualizarEstado(String id, EstadoWS estado) throws SQLException{
-        String consulta = "UPDATE estaciones SET estado = ? WHERE id = ?";
+    //GUARDA TODO LO QUE CENTRAL SABE DE UNA ESTACION: ESTADO REAL, LOS CUATRO INDICADORES, LA IP Y LOS LITROS
+    //SE HACE CON LA ESTACION BLOQUEADA (synchronized): ASI LOS DATOS SON DE UN MISMO MOMENTO
+    //Y SI DOS HILOS LA GUARDAN A LA VEZ, LO ULTIMO QUE QUEDA EN LA BD ES EL ESTADO MAS RECIENTE
+    public void guardarEstacion(Estacion e) throws SQLException{
+        String consulta = "UPDATE estaciones SET estado = ?, bloqueada = ?, alerta_clima = ?, claves_revocadas = ?, error_cifrado = ?, "
+                        + "ip = ?, litros_totales = ?, actualizado = ? WHERE id = ?";
+        synchronized(e){
+            try(Connection conn = conectar();
+                PreparedStatement ps = conn.prepareStatement(consulta)){
+                ps.setString(1, e.estado.name());
+                ps.setInt(2, e.bloqueada ? 1 : 0);
+                ps.setInt(3, e.alertaClima ? 1 : 0);
+                ps.setInt(4, e.clavesRevocadas ? 1 : 0);
+                ps.setInt(5, e.errorCifrado ? 1 : 0);
+                ps.setString(6, e.ip);
+                ps.setDouble(7, e.litrosTotales);
+                ps.setString(8, EsquemaBD.ahora());
+                ps.setString(9, e.idEstacion);
+                ps.executeUpdate();
+            }
+        }
+    }
+
+    //------------------------------------------------------------------------------------------------------------------------------------
+    //TABLA riegos_en_curso: UNA FILA POR ESTACION QUE TIENE UN RIEGO RESERVADO O EN MARCHA
+
+    //CREA O ACTUALIZA LA FILA DEL RIEGO (RESERVA, INICIADO Y CADA DATOS)
+    //ON CONFLICT: SI LA ESTACION YA TENIA FILA, SE SOBRESCRIBE CON ESTE RIEGO
+    public void guardarRiego(String id_estacion, Riego riego) throws SQLException{
+        String consulta = "INSERT INTO riegos_en_curso (id_estacion, id_peticion, id_operario, duracion, confirmado, caudal, volumen, inicio, actualizado) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        + "ON CONFLICT(id_estacion) DO UPDATE SET id_peticion = excluded.id_peticion, id_operario = excluded.id_operario, "
+                        + "duracion = excluded.duracion, confirmado = excluded.confirmado, caudal = excluded.caudal, volumen = excluded.volumen, "
+                        + "inicio = excluded.inicio, actualizado = excluded.actualizado";
         try(Connection conn = conectar();
             PreparedStatement ps = conn.prepareStatement(consulta)){
-            ps.setString(1, estado.name());
+            ps.setString(1, id_estacion);
+            ps.setString(2, riego.idPeticion);
+            ps.setString(3, riego.idOperario);
+            ps.setInt(4, riego.duracion);
+            ps.setInt(5, riego.confirmado ? 1 : 0);
+            ps.setDouble(6, riego.caudal);
+            ps.setDouble(7, riego.volumen);
+            ps.setString(8, riego.inicio);
+            ps.setString(9, EsquemaBD.ahora());
+            ps.executeUpdate();
+        }
+    }
+
+    //BORRA EL RIEGO DE UNA ESTACION (FIN, RECHAZADO O RESERVA DENEGADA)
+    //SOLO SI ES ESA PETICION: UN FIN ANTIGUO NO BORRA UN RIEGO NUEVO
+    public void borrarRiego(String id_estacion, String id_peticion) throws SQLException{
+        String consulta = "DELETE FROM riegos_en_curso WHERE id_estacion = ? AND id_peticion = ?";
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement(consulta)){
+            ps.setString(1, id_estacion);
+            ps.setString(2, id_peticion);
+            ps.executeUpdate();
+        }
+    }
+
+    //------------------------------------------------------------------------------------------------------------------------------------
+    //TABLA operarios (CENTRAL Y WS NO SON OPERARIOS: QUIEN LLAMA YA LOS HA DESCARTADO)
+
+    //ALTA DEL OPERARIO CON SU PRIMERA PETICION Y, SI SE CONOCE SU IP, SE GUARDA (PUEDE CAMBIAR DE PC)
+    //TRUE: ES UN OPERARIO NUEVO
+    //FALSE: YA ESTABA DADO DE ALTA
+    public boolean registrarOperario(String id, String ip) throws SQLException{
+        boolean nuevo;
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement("INSERT OR IGNORE INTO operarios (id) VALUES (?)");
+            PreparedStatement ps2 = conn.prepareStatement("UPDATE operarios SET ip = ? WHERE id = ?")){
+            ps.setString(1, id);
+            nuevo = ps.executeUpdate() > 0;
+            if(ip != null){
+                ps2.setString(1, ip);
+                ps2.setString(2, id);
+                ps2.executeUpdate();
+            }
+        }
+        return nuevo;
+    }
+
+    //ULTIMO MENSAJE QUE CENTRAL LE HA ENVIADO AL OPERARIO (PASO, AUTORIZADO, DENEGADO O RESUMEN) Y CUANDO
+    public void mensajeOperario(String id, String mensaje) throws SQLException{
+        String consulta = "UPDATE operarios SET ultimo_mensaje = ?, ultima_actividad = ? WHERE id = ?";
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement(consulta)){
+            ps.setString(1, mensaje);
+            ps.setString(2, EsquemaBD.ahora());
+            ps.setString(3, id);
+            ps.executeUpdate();
+        }
+    }
+
+    //ESTACION QUE LE ESTA REGANDO AHORA AL OPERARIO (NULL: NINGUNA)
+    public void estacionOperario(String id, String id_estacion) throws SQLException{
+        String consulta = "UPDATE operarios SET id_estacion = ? WHERE id = ?";
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement(consulta)){
+            ps.setString(1, id_estacion);
             ps.setString(2, id);
             ps.executeUpdate();
         }
     }
 
-    //DA DE ALTA AL OPERARIO SI NO EXISTIA (INSERT OR IGNORE: SI YA ESTA, NO HACE NADA)
-    //TRUE: ES UN OPERARIO NUEVO
-    //FALSE: YA ESTABA DADO DE ALTA
-    public boolean registrarOperario(String id) throws SQLException{
-        String consulta = "INSERT OR IGNORE INTO operarios (id) VALUES (?)";
+    //------------------------------------------------------------------------------------------------------------------------------------
+    //TABLA sistema: central_arranque (AL ARRANCAR) Y central_latido (CADA 2 SEGUNDOS)
+    //API_Central MIRA LA COLUMNA actualizado PARA SABER SI CENTRAL SIGUE VIVA
+    public void guardarSistema(String clave, String valor) throws SQLException{
+        String consulta = "INSERT INTO sistema (clave, valor, actualizado) VALUES (?, ?, ?) "
+                        + "ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor, actualizado = excluded.actualizado";
         try(Connection conn = conectar();
             PreparedStatement ps = conn.prepareStatement(consulta)){
-            ps.setString(1, id);
-            return ps.executeUpdate() > 0;
+            ps.setString(1, clave);
+            ps.setString(2, valor);
+            ps.setString(3, EsquemaBD.ahora());
+            ps.executeUpdate();
         }
-    }
-
-    //CARGA LAS ESTACIONES AL ARRANCAR CENTRAL
-    //TODAS EMPIEZAN DESCONECTADAS HASTA QUE SE AUTENTIQUE SU MONITOR. LAS GUARDADAS COMO FUERA_DE_SERVICIO SIGUEN BLOQUEADAS
-    public List<Estacion> cargarEstaciones() throws SQLException{
-        List<Estacion> lista = new ArrayList<>();
-        String consulta = "SELECT * FROM estaciones";
-        try(Connection conn = conectar();
-            PreparedStatement ps = conn.prepareStatement(consulta);
-            ResultSet rs = ps.executeQuery()){
-            while(rs.next()){
-                boolean bloqueada = EstadoWS.valueOf(rs.getString("estado")) == EstadoWS.FUERA_DE_SERVICIO;
-                lista.add(new Estacion(rs.getString("id"), rs.getString("ubicacion"), bloqueada, EstadoWS.DESCONECTADA));
-            }
-        }
-        return lista;
     }
 }

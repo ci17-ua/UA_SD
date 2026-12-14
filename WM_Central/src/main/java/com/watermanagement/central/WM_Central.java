@@ -4,7 +4,9 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.watermanagement.central.auditoria.Auditoria;
 import com.watermanagement.central.db.DatabaseManager;
+import com.watermanagement.central.db.EsquemaBD;
 import com.watermanagement.central.kafka.ProductorKafka;
 import com.watermanagement.central.web.Consola;
 import com.watermanagement.central.web.DashboardServer;
@@ -48,22 +50,29 @@ public class WM_Central{
         System.out.println("El panel web escucha por el puerto: " + puerto_web);
 
         //--------------------------------------------------------------------------------------------------------------------------------
-        //ABRIR LA BASE DE DATOS, CREAR TABLAS SI NO EXISTEN
+        //ABRIR LA BASE DE DATOS COMPARTIDA, CREAR LAS TABLAS QUE FALTEN Y PREPARAR LA AUDITORIA
         //(LOS OPERARIOS NO SE INSERTAN AQUI: CADA UNO SE DA DE ALTA CON SU PRIMERA PETICION)
         String rutaDB = System.getenv().getOrDefault("WM_DB_PATH", "watermanagement.db");
+        String rutaAuditoria = System.getenv().getOrDefault("WM_AUDITORIA_PATH", "auditoria.jsonl");
         DatabaseManager dbmg = new DatabaseManager(rutaDB);
+        System.out.println("Base de datos: " + rutaDB);
+        System.out.println("Fichero de auditoria: " + rutaAuditoria);
 
         //--------------------------------------------------------------------------------------------------------------------------------
         //CARGAR LAS ESTACIONES DE LA BBDD A MEMORIA
+        //TODAS EMPIEZAN DESCONECTADAS (TAMBIEN EN LA BD) Y CON SUS INDICADORES: BLOQUEADA, ALERTA DE CLIMA Y CLAVES REVOCADAS
         Map<String, Estacion> registro = new ConcurrentHashMap<>();
 
         try{
             dbmg.crearTablas();
+            Auditoria.iniciar(rutaDB, rutaAuditoria);
+            dbmg.prepararArranque();
             List<Estacion> estaciones = dbmg.cargarEstaciones();
 
             for(Estacion e : estaciones){
                 registro.put(e.idEstacion, e);
             }
+            dbmg.guardarSistema("central_arranque", EsquemaBD.ahora());
             System.out.println("SE HA CARGADO LA BASE DE DATOS CORRECTAMENTE!!");
             //LAS ESTACIONES YA REGISTRADAS, CON SU UBICACION. HASTA QUE CONECTE SU MONITOR, TODAS ESTAN DESCONECTADAS
             mostrarEstaciones(registro);
@@ -95,7 +104,7 @@ public class WM_Central{
 
         //--------------------------------------------------------------------------------------------------------------------------------
         //HILO DEL LATIDO: ESTADO DE LAS ESTACIONES PARA LOS FO CADA 2 SEGUNDOS Y RESERVAS SIN RESPUESTA DEL ENGINE
-        Thread latido = new Hilo_Latido(registro, productor);
+        Thread latido = new Hilo_Latido(registro, productor, dbmg);
         latido.start();
 
         //--------------------------------------------------------------------------------------------------------------------------------
@@ -220,16 +229,36 @@ public class WM_Central{
             estado = e.getEstado();
             riego = e.getRiego();
 
-            linea = "  " + e.idEstacion + " - " + e.ubicacion + " - " + estado;
+            linea = "  " + e.idEstacion + " - " + e.ubicacion + " - " + estado + motivos(e);
             if(estado == EstadoWS.REGANDO && riego != null){
                 linea = linea + " (" + riego.idOperario + ": " + String.format(Locale.ROOT, "%.2f", riego.caudal) + " L/MIN, "
                         + String.format(Locale.ROOT, "%.2f", riego.volumen) + " LITROS)";
             }
-            //BLOQUEADA PERO TODAVIA EN FUGA O DESCONECTADA: PASARA A FUERA_DE_SERVICIO AL RESOLVERSE
-            if(e.estaBloqueada() && estado != EstadoWS.FUERA_DE_SERVICIO){
-                linea = linea + " (BLOQUEADA)";
-            }
             System.out.println(linea);
         }
+    }
+
+    //LOS INDICADORES ACTIVOS DE UNA ESTACION, ENTRE CORCHETES: EL MOTIVO DE QUE ESTE FUERA DE SERVICIO
+    //(O DE QUE LO VAYA A ESTAR AL RESOLVERSE LA FUGA O AL CONECTARSE)
+    public static String motivos(Estacion e){
+        List<String> lista = new ArrayList<>();
+        synchronized(e){
+            if(e.bloqueada){
+                lista.add("BLOQUEADA");
+            }
+            if(e.alertaClima){
+                lista.add("ALERTA DE CLIMA");
+            }
+            if(e.clavesRevocadas){
+                lista.add("CLAVES REVOCADAS");
+            }
+            if(e.errorCifrado){
+                lista.add("MENSAJES NO COMPRENSIBLES");
+            }
+        }
+        if(lista.isEmpty()){
+            return "";
+        }
+        return " [" + String.join(", ", lista) + "]";
     }
 }

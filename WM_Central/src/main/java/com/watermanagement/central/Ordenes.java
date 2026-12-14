@@ -3,6 +3,7 @@ package com.watermanagement.central;
 import java.sql.SQLException;
 import java.util.*;
 
+import com.watermanagement.central.auditoria.Auditoria;
 import com.watermanagement.central.db.DatabaseManager;
 import com.watermanagement.central.kafka.ProductorKafka;
 
@@ -80,6 +81,7 @@ public class Ordenes{
                 continue;
             }
             guardarEstado(e);
+            Auditoria.registrar("CENTRAL", null, "BLOQUEO", Auditoria.AVISO, e.idEstacion);
 
             //BLOQUEAR#ID_ESTACION (CLAVE: LA ESTACION, PARA QUE LLEGUE DETRAS DE SUS ORDENES ANTERIORES)
             if(productor.enviar("ordenes-ws", e.idEstacion, "BLOQUEAR#" + e.idEstacion)){
@@ -91,7 +93,7 @@ public class Ordenes{
             //SI ESTABA REGANDO, SE AVISA AL OPERARIO. EL RESUMEN LE LLEGA CON EL FIN DEL ENGINE
             riego = e.getRiego();
             if(riego != null){
-                Hilo_Kafka_Central.avisar(productor, "PASO", riego.idPeticion, riego.idOperario,
+                Hilo_Kafka_Central.avisar(productor, dbmg, "PASO", riego.idPeticion, riego.idOperario,
                                           "CENTRAL HA BLOQUEADO LA ESTACION " + e.idEstacion + ": SE PARA EL RIEGO");
             }
         }
@@ -109,10 +111,11 @@ public class Ordenes{
         String resultado = "";
         for(Estacion e : lista){
             if(!e.activar()){
-                resultado = linea(resultado, "LA ESTACION " + e.idEstacion + " NO ESTABA FUERA DE SERVICIO");
+                resultado = linea(resultado, "LA ESTACION " + e.idEstacion + " NO ESTABA BLOQUEADA");
                 continue;
             }
             guardarEstado(e);
+            Auditoria.registrar("CENTRAL", null, "ACTIVACION", Auditoria.INFO, e.idEstacion + ": " + e.getEstado());
 
             //ACTIVAR#ID_ESTACION
             if(productor.enviar("ordenes-ws", e.idEstacion, "ACTIVAR#" + e.idEstacion)){
@@ -153,10 +156,10 @@ public class Ordenes{
         return resultado + texto + "\n";
     }
 
-    //GUARDA EN LA BBDD EL ESTADO DE LA ESTACION (BLOQUEADA SE GUARDA COMO FUERA_DE_SERVICIO). UN FALLO AL GUARDAR NO PARA LA ORDEN
+    //GUARDA EN LA BBDD EL ESTADO DE LA ESTACION Y SUS INDICADORES. UN FALLO AL GUARDAR NO PARA LA ORDEN
     public void guardarEstado(Estacion e){
         try{
-            dbmg.actualizarEstado(e.idEstacion, e.estadoParaGuardar());
+            dbmg.guardarEstacion(e);
         }catch(SQLException ex){
             System.err.println("NO SE HA PODIDO GUARDAR EL ESTADO DE LA ESTACION " + e.idEstacion + " EN LA BBDD!!");
             System.err.println("Error: " + ex.toString());
