@@ -1,0 +1,13 @@
+{
+  "name": "wm-front",
+  "version": "1.0.0",
+  "description": "WaterManagement Release 2: Front web que muestra el estado de WM_Central consultando API_Central",
+  "main": "servidor.js",
+  "private": true,
+  "scripts": {
+    "start": "node servidor.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
