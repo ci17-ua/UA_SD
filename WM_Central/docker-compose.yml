@@ -1,8 +1,11 @@
 # =========================================================
-# PARTE CLOUD (INSTANCIA EC2 DE AWS): KAFKA + WM_CENTRAL (CON SU BBDD SQLITE EN UN VOLUMEN)
+# PARTE CLOUD (INSTANCIA EC2 DE AWS): KAFKA + WM_CENTRAL (CON SU BBDD SQLITE EN UN VOLUMEN) + API_Central + FRONT
 # Se lanza desde esta carpeta (WM_Central), igual en la instancia que en tu PC:
 #   docker compose up -d --build
 # Panel web de Central: http://<IP_elastica>:8080
+# API_Central:          http://<IP_elastica>:8081/api/estado
+# Front (panel publico): http://<IP_elastica>:3000
+# (los puertos 9090, 9092, 8080, 8081 y 3000 tienen que estar abiertos en el grupo de seguridad de la instancia)
 # Para usar el menu de Central:
 #   docker attach central        (salir sin pararlo: Ctrl+P y despues Ctrl+Q)
 # La direccion por la que los PCs del laboratorio llegan a Kafka va en el fichero .env
@@ -87,6 +90,35 @@ services:
       - central-datos:/data         # WM_DB_PATH=/data/watermanagement.db (lo fija el Dockerfile)
     stdin_open: true                # Central tiene menu: hace falta para docker attach
     tty: true
+
+  # ---------- API_Central ----------
+  # API REST del estado de Central y de las alertas de WM_W. Abre LA MISMA BD que Central: monta su mismo volumen
+  api-central:
+    build: ../API_Central
+    image: wm-api-central
+    container_name: api-central
+    restart: unless-stopped
+    ports:
+      - "8081:8081"                 # Front, WM_W (PC 1 del laboratorio) y Postman
+    environment:
+      # Si se define en .env, WM_W tiene que enviar la misma clave para escribir (cabecera X-Clave-WMW)
+      API_CENTRAL_CLAVE: ${API_CENTRAL_CLAVE:-}
+    volumes:
+      - central-datos:/data         # WM_DB_PATH=/data/watermanagement.db (lo fija su Dockerfile)
+
+  # ---------- FRONT ----------
+  # Panel web publico. Solo habla con API_Central, por la red interna del compose
+  front:
+    build: ../WM_Front
+    image: wm-front
+    container_name: front
+    restart: unless-stopped
+    depends_on:
+      - api-central
+    ports:
+      - "3000:3000"
+    environment:
+      API_CENTRAL_URL: http://api-central:8081
 
 volumes:
   kafka-datos:
