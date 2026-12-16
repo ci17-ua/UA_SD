@@ -177,6 +177,7 @@ public class WM_Central{
                 System.out.println("2. INICIAR UN RIEGO");
                 System.out.println("3. BLOQUEAR (FUERA DE SERVICIO)");
                 System.out.println("4. ACTIVAR");
+                System.out.println("5. RESTAURAR (REVOCAR) LAS CLAVES DE UNA WS");
                 System.out.println("OPCION: ");
 
                 opcion = buffer.readLine();
@@ -220,6 +221,13 @@ public class WM_Central{
                         id_estacion = pedirEstacion(buffer);
                         if(id_estacion != null){
                             ordenes.activar(id_estacion);
+                        }
+                    break;
+
+                    case "5":
+                        id_estacion = pedirEstacion(buffer);
+                        if(id_estacion != null){
+                            ordenes.revocar(id_estacion);
                         }
                     break;
 

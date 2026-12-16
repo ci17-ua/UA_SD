@@ -11,6 +11,7 @@ import com.watermanagement.central.kafka.ProductorKafka;
 //  - INICIAR UN RIEGO: IGUAL QUE SI LO PIDIERA UN OPERARIO
 //  - BLOQUEAR: LA ESTACION PARA CUALQUIER RIEGO Y QUEDA FUERA DE SERVICIO
 //  - ACTIVAR: LA ESTACION VUELVE A ESTAR DISPONIBLE
+//  - RESTAURAR (REVOCAR) LAS CLAVES: LA ESTACION QUEDA FUERA DE SERVICIO HASTA QUE SU MONITOR SE VUELVE A AUTENTICAR
 //LAS USAN EL MENU DE CENTRAL Y EL PANEL WEB
 //CADA METODO MUESTRA EN LA PANTALLA DE CENTRAL LO QUE HA HECHO Y LO DEVUELVE COMO TEXTO (PARA ENSEÑARSELO AL USUARIO DEL PANEL)
 public class Ordenes{
@@ -122,6 +123,56 @@ public class Ordenes{
                 resultado = linea(resultado, "ESTACION " + e.idEstacion + " ACTIVADA: " + e.getEstado());
             }else{
                 resultado = linea(resultado, "ESTACION " + e.idEstacion + " ACTIVADA EN CENTRAL, PERO NO SE HA PODIDO ENVIAR LA ORDEN A SU ENGINE");
+            }
+        }
+        return resultado;
+    }
+
+    //--------------------------------------------------------------------------------------------------------------------------------
+    //RESTAURAR (REVOCAR) LAS CLAVES DE UNA ESTACION
+    //  1. LA ESTACION QUEDA FUERA DE SERVICIO (claves_revocadas EN LA BD, QUE ENSEÑA EL FRONT)
+    //  2. REVOCAR#ID CIFRADO CON LA CLAVE ACTUAL: EL ENGINE PARA EL RIEGO (FIN CON MOTIVO CLAVES_REVOCADAS),
+    //     CONFIRMA CON REVOCADA#ID Y BORRA SU CLAVE
+    //  3. CENTRAL BORRA SU CLAVE (BD Y MEMORIA). DESDE AHORA NADA SE CIFRA CON ELLA
+    //  4. A CADA VIDA, CENTRAL RESPONDE KO#CLAVES_REVOCADAS. CUANDO EL MONITOR SE VUELVE A AUTENTICAR, CENTRAL LE GENERA
+    //     UNA CLAVE NUEVA Y LA ESTACION VUELVE A ESTAR DISPONIBLE
+    public String revocar(String id_estacion){
+        List<Estacion> lista = destino(id_estacion);
+        if(lista.isEmpty()){
+            return noExiste(id_estacion);
+        }
+
+        String resultado = "";
+        Riego riego;
+        for(Estacion e : lista){
+            if(!e.revocarClaves()){
+                resultado = linea(resultado, "LAS CLAVES DE " + e.idEstacion + " YA ESTABAN REVOCADAS");
+                continue;
+            }
+            guardarEstado(e);
+
+            //LA ORDEN SE CIFRA CON LA CLAVE QUE TODAVIA TIENE EL ENGINE (ANTES DE BORRARLA)
+            boolean enviada = e.getEstado() != EstadoWS.DESCONECTADA && CanalWS.enviar(e, "REVOCAR#" + e.idEstacion);
+
+            try{
+                CanalWS.revocar(e);
+            }catch(SQLException ex){
+                System.err.println("NO SE HA PODIDO BORRAR LA CLAVE DE " + e.idEstacion + " DE LA BBDD!!");
+                System.err.println("Error: " + ex.toString());
+            }
+            Auditoria.registrar("CENTRAL", null, "CLAVES_REVOCADAS", Auditoria.AVISO, e.idEstacion);
+
+            if(enviada){
+                resultado = linea(resultado, "CLAVES DE " + e.idEstacion + " REVOCADAS: FUERA DE SERVICIO HASTA QUE SU MONITOR SE VUELVA A AUTENTICAR");
+            }else{
+                resultado = linea(resultado, "CLAVES DE " + e.idEstacion + " REVOCADAS EN CENTRAL (SU ENGINE NO ESTA CONECTADO: AL VOLVER TENDRA QUE AUTENTICARSE)");
+            }
+
+            //SI ESTABA REGANDO, SE AVISA AL OPERARIO. EL RESUMEN LE LLEGA CON EL FIN DEL ENGINE
+            riego = e.getRiego();
+            if(riego != null){
+                Hilo_Kafka_Central.avisar(productor, dbmg, "PASO", riego.idPeticion, riego.idOperario,
+                                          "CENTRAL HA REVOCADO LAS CLAVES DE LA ESTACION " + e.idEstacion + ": SE PARA EL RIEGO");
             }
         }
         return resultado;

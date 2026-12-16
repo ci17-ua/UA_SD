@@ -9,7 +9,10 @@ public class Hilo_Latido extends Thread{
 
     public void run(){
         while(true){
-            WM_WS_E.enviarCentral("LATIDO#" + WM_WS_E.id_estacion);
+            //SIN CLAVE (REVOCADA) NO HAY LATIDO: SE VUELVE A ENVIAR EN CUANTO LLEGUE LA NUEVA
+            if(WM_WS_E.claveEnUso() != null){
+                WM_WS_E.enviarCentral("LATIDO#" + WM_WS_E.id_estacion);
+            }
             try{
                 Thread.sleep(CADA_LATIDO);
             }catch(InterruptedException e){

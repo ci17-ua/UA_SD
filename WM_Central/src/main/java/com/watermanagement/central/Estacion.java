@@ -28,6 +28,7 @@ public class Estacion{
     public double litrosTotales;   //AGUA SUMINISTRADA EN LOS RIEGOS TERMINADOS (SE GUARDA EN LA BD: SOBREVIVE A LOS REINICIOS)
     public volatile boolean dadaDeBaja;   //LA HA DADO DE BAJA WM_Registry: SU Hilo_Central CORTA LA CONEXION EN EL SIGUIENTE VIDA
     public volatile String clave;         //CLAVE AES-256 EN BASE64 (NULL HASTA QUE SE AUTENTICA): LA DE LA TABLA claves
+    public volatile String claveAnterior; //LA CLAVE REVOCADA: SOLO PARA DESCIFRAR LO QUE EL ENGINE ENVIE HASTA CONFIRMAR (FIN Y REVOCADA)
 
     //ESTACION SIN INDICADORES Y DESCONECTADA: LA DE UN ALTA NUEVA. AL CARGARLAS DE LA BD, DatabaseManager RELLENA LO DEMAS
     public Estacion(String idEstacion, String ubicacion){
@@ -44,6 +45,7 @@ public class Estacion{
         this.litrosTotales = 0;
         this.dadaDeBaja = false;
         this.clave = null;
+        this.claveAnterior = null;
     }
 
     //TRUE SI ALGUN MOTIVO LA DEJA FUERA DE SERVICIO (BLOQUEO, CLIMA O CLAVES REVOCADAS)
@@ -195,6 +197,41 @@ public class Estacion{
             estado = estadoLibre();
         }
         return true;
+    }
+
+    //--------------------------------------------------------------------------------------------------------------------------------
+    //REVOCACION DE CLAVES (CAPA 8). ES INDEPENDIENTE DEL BLOQUEO Y DEL CLIMA, COMO LOS DEMAS MOTIVOS
+
+    //CENTRAL REVOCA LAS CLAVES: SI ESTA DISPONIBLE PASA A FUERA_DE_SERVICIO EN EL ACTO
+    //SI ESTA REGANDO, EL ENGINE PARA EL RIEGO AL RECIBIR REVOCAR Y SU FIN LA DEJA FUERA_DE_SERVICIO
+    //TRUE: REVOCADAS AHORA. FALSE: YA LO ESTABAN
+    public synchronized boolean revocarClaves(){
+        if(clavesRevocadas){
+            return false;
+        }
+        clavesRevocadas = true;
+        if(estado == EstadoWS.DISPONIBLE){
+            estado = EstadoWS.FUERA_DE_SERVICIO;
+        }
+        return true;
+    }
+
+    //EL MONITOR SE HA VUELTO A AUTENTICAR Y LA ESTACION TIENE UNA CLAVE NUEVA: DEJA DE ESTAR REVOCADA
+    //SI ESTABA FUERA_DE_SERVICIO VUELVE A DISPONIBLE, SALVO QUE SIGA HABIENDO OTRO MOTIVO (BLOQUEO O CLIMA)
+    //TRUE: ESTABA REVOCADA
+    public synchronized boolean claveNueva(){
+        if(!clavesRevocadas){
+            return false;
+        }
+        clavesRevocadas = false;
+        if(estado == EstadoWS.FUERA_DE_SERVICIO){
+            estado = estadoLibre();
+        }
+        return true;
+    }
+
+    public synchronized boolean tieneClavesRevocadas(){
+        return clavesRevocadas;
     }
 
     //ERROR DE CIFRADO (CAPA 7): TRUE SI HA CAMBIADO (PARA AVISAR SOLO UNA VEZ)

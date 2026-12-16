@@ -54,11 +54,31 @@ public class CanalWS{
     }
 
     //DESCIFRA UN MENSAJE DE telemetria-ws DE LA ESTACION. LANZA GeneralSecurityException SI NO SE ENTIENDE
+    //SI LA CLAVE SE ACABA DE REVOCAR, TAMBIEN SE PRUEBA LA ANTERIOR: EL FIN DEL RIEGO PARADO Y EL REVOCADA DEL ENGINE
+    //SALEN CIFRADOS CON ELLA (EL ENGINE NO TIENE OTRA)
     public static String descifrar(Estacion e, String valor) throws GeneralSecurityException{
         String clave = clave(e);
-        if(clave == null){
-            throw new GeneralSecurityException("LA ESTACION NO TIENE CLAVE AES");
+        String anterior = e.claveAnterior;
+        GeneralSecurityException error = new GeneralSecurityException("LA ESTACION NO TIENE CLAVE AES");
+
+        if(clave != null){
+            try{
+                return Cifrado.descifrar(valor, clave, e.idEstacion);
+            }catch(GeneralSecurityException ex){
+                error = ex;
+            }
         }
-        return Cifrado.descifrar(valor, clave, e.idEstacion);
+        if(anterior != null){
+            return Cifrado.descifrar(valor, anterior, e.idEstacion);
+        }
+        throw error;
+    }
+
+    //REVOCAR LA CLAVE DE UNA ESTACION: SE BORRA DE LA BD Y DE MEMORIA (YA NO SE CIFRA NADA CON ELLA)
+    //SE GUARDA APARTE SOLO PARA ENTENDER LO QUE EL ENGINE ENVIE HASTA CONFIRMAR LA REVOCACION
+    public static void revocar(Estacion e) throws SQLException{
+        e.claveAnterior = clave(e);
+        e.clave = null;
+        dbmg.borrarClave(e.idEstacion);
     }
 }

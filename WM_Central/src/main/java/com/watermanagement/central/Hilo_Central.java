@@ -204,6 +204,13 @@ public class Hilo_Central extends Thread{
         //REGISTRADA, CON TOKEN VALIDO Y DESCONECTADA: A PARTIR DE AQUI, SI LA CONEXION SE CORTA, EL finally LA DESCONECTA
         estacion = e;
         e.clave = clave;
+
+        //SI TENIA LAS CLAVES REVOCADAS, YA TIENE UNA NUEVA (LA ANTERIOR SE BORRO AL REVOCARLA): VUELVE A ESTAR EN SERVICIO
+        if(e.claveNueva()){
+            e.claveAnterior = null;
+            System.out.println("LA ESTACION " + id + " TENIA LAS CLAVES REVOCADAS: SE LE HA DADO UNA CLAVE NUEVA");
+            Auditoria.registrar(id, ip, "CLAVES_RENOVADAS", Auditoria.INFO, null);
+        }
         guardarEstado();
 
         System.out.println("AUTENTICACION CORRECTA DE " + id + " DESDE " + ip + ": " + e.getEstado());
@@ -282,7 +289,12 @@ public class Hilo_Central extends Thread{
                     continue;
             }
 
-            escribeSocket(socket_cliente, "OK");
+            //CON LAS CLAVES REVOCADAS SE RESPONDE KO#CLAVES_REVOCADAS: EL MONITOR TIENE QUE VOLVER A AUTENTICARSE
+            if(estacion.tieneClavesRevocadas()){
+                escribeSocket(socket_cliente, "KO#CLAVES_REVOCADAS");
+            }else{
+                escribeSocket(socket_cliente, "OK");
+            }
         }
     }
 

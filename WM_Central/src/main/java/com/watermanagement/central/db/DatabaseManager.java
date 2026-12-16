@@ -256,6 +256,15 @@ public class DatabaseManager{
         }
     }
 
+    //BORRA LA CLAVE DE UNA ESTACION (REVOCACION): LA SIGUIENTE VEZ QUE SE AUTENTIQUE SE LE GENERA UNA NUEVA
+    public void borrarClave(String id) throws SQLException{
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement("DELETE FROM claves WHERE id_estacion = ?")){
+            ps.setString(1, id);
+            ps.executeUpdate();
+        }
+    }
+
     //GUARDA LA CLAVE DE UNA ESTACION (SI YA TENIA, LA SUSTITUYE)
     public void guardarClave(String id, String clave) throws SQLException{
         String consulta = "INSERT INTO claves (id_estacion, clave, creada) VALUES (?, ?, ?) "

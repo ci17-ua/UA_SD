@@ -132,9 +132,10 @@ public class Hilo_Conexion extends Thread{
             WM_WS_M.escribeSocket(s, "AUTENTICAR#" + id + "#" + WM_WS_M.getToken());
             cadena = WM_WS_M.leeSocket(s);
 
-            //OK#<clave>: AUTENTICADA. LA CLAVE AES SE GUARDA PARA PASARSELA AL MOTOR
+            //OK#<clave>: AUTENTICADA. LA CLAVE AES SE GUARDA PARA PASARSELA AL MOTOR (SI LAS HABIAN REVOCADO, ES UNA NUEVA)
             if(cadena.startsWith("OK#") && cadena.length() > 3){
                 WM_WS_M.clave = cadena.substring(3);
+                WM_WS_M.claves_revocadas = false;
                 cadena = "OK";
             }
 
@@ -196,7 +197,16 @@ public class Hilo_Conexion extends Thread{
                     activo = false;
                     return false;
                 }
-                if(!cadena.equals("OK")){
+                //CENTRAL HA REVOCADO LAS CLAVES: LA ESTACION SIGUE CONECTADA PERO FUERA DE SERVICIO HASTA QUE SE REAUTENTIQUE
+                //SE AVISA UNA SOLA VEZ (CENTRAL LO REPITE EN CADA VIDA). LA CLAVE ANTIGUA YA NO VALE: SE OLVIDA
+                if(cadena.equals("KO#CLAVES_REVOCADAS")){
+                    if(!WM_WS_M.claves_revocadas){
+                        WM_WS_M.claves_revocadas = true;
+                        WM_WS_M.clave = null;
+                        System.out.println("CENTRAL HA REVOCADO LAS CLAVES DE LA ESTACION: QUEDA FUERA DE SERVICIO");
+                        System.out.println("USA LA OPCION 6 DEL MENU (REAUTENTICAR) PARA CONSEGUIR UNA CLAVE NUEVA");
+                    }
+                }else if(!cadena.equals("OK")){
                     System.out.println("RESPUESTA INESPERADA DE CENTRAL: " + cadena);
                 }
 

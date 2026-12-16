@@ -78,6 +78,11 @@ public class Hilo_Kafka_Central extends Thread{
             System.out.println("MENSAJE DE UNA ESTACION DESCONOCIDA IGNORADO (" + mensaje.key() + ")");
             return;
         }
+        //SIN NINGUNA CLAVE (REVOCADA Y YA CONFIRMADA) NO SE PUEDE DESCIFRAR, PERO NO ES UN ERROR DE CIFRADO: SE IGNORA
+        if(CanalWS.clave(e) == null && e.claveAnterior == null){
+            System.out.println("MENSAJE DE " + e.idEstacion + " IGNORADO: LA ESTACION NO TIENE CLAVE AES (REVOCADA O SIN AUTENTICAR)");
+            return;
+        }
         try{
             cadena = CanalWS.descifrar(e, mensaje.value());
         }catch(GeneralSecurityException ex){
@@ -99,6 +104,13 @@ public class Hilo_Kafka_Central extends Thread{
             switch(split[0]){
                 case "LATIDO":
                     //LATIDO#ID_ESTACION CADA 2 SEGUNDOS: SOLO SIRVE PARA COMPROBAR QUE NOS SEGUIMOS ENTENDIENDO (YA HECHO ARRIBA)
+                break;
+
+                case "REVOCADA":
+                    //REVOCADA#ID_ESTACION: EL ENGINE HA BORRADO SU CLAVE. YA NO HACE FALTA LA ANTERIOR
+                    e.claveAnterior = null;
+                    System.out.println("EL ENGINE DE " + e.idEstacion + " HA CONFIRMADO LA REVOCACION DE SUS CLAVES");
+                    Auditoria.registrar(e.idEstacion, e.getIp(), "REVOCACION_CONFIRMADA", Auditoria.INFO, null);
                 break;
 
                 case "PETICION":

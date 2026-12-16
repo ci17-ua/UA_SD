@@ -71,12 +71,15 @@ public class Hilo_Monitor extends Thread{
                         //CLAVE#<clave>: NO SE RESPONDE (LA TRAMA YA SE HA CONFIRMADO CON ACK). NUNCA SE MUESTRA LA CLAVE
                         if(cadena.startsWith("CLAVE#") && cadena.length() > 6){
                             String recibida = cadena.substring(6);
-                            if(WM_WS_E.clave == null){
+                            if(WM_WS_E.clave == null && WM_WS_E.claves_revocadas){
+                                System.out.println("CLAVE AES NUEVA RECIBIDA DEL MONITOR: LA ESTACION VUELVE A ESTAR EN SERVICIO");
+                            }else if(WM_WS_E.clave == null){
                                 System.out.println("CLAVE AES RECIBIDA DEL MONITOR");
                             }else if(!WM_WS_E.clave.equals(recibida)){
                                 System.out.println("CLAVE AES NUEVA RECIBIDA DEL MONITOR (SUSTITUYE A LA ANTERIOR)");
                             }
                             WM_WS_E.clave = recibida;
+                            WM_WS_E.claves_revocadas = false;
                             continue;
                         }
 
@@ -143,4 +146,4 @@ public class Hilo_Monitor extends Thread{
             }
         }
     }
-}
+}

@@ -80,6 +80,12 @@ public class Hilo_Kafka_Engine extends Thread{
                             //LATIDO#ID_ESTACION CADA 2 SEGUNDOS: SOLO SIRVE PARA COMPROBAR QUE NOS SEGUIMOS ENTENDIENDO (YA HECHO ARRIBA)
                         break;
 
+                        case "REVOCAR":
+                            //REVOCAR#ID_ESTACION: CENTRAL RESTAURA LAS CLAVES DE ESTA ESTACION
+                            System.out.println("ORDEN DE CENTRAL: REVOCAR LAS CLAVES");
+                            WM_WS_E.revocar();
+                        break;
+
                         case "INICIAR":
                             //INICIAR#ID_ESTACION#ID_PETICION#ID_OPERARIO#DURACION
                             System.out.println("ORDEN DE CENTRAL: REGAR " + split[4] + " SEGUNDOS (PETICION DE " + split[3] + ")");

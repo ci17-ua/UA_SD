@@ -49,6 +49,9 @@ public class WM_WS_M{
     //SOLO EN MEMORIA: EN CADA AUTENTICACION CENTRAL LA VUELVE A ENTREGAR
     public static volatile String clave = null;
 
+    //TRUE SI CENTRAL HA REVOCADO LAS CLAVES (RESPONDE KO#CLAVES_REVOCADAS A LOS VIDA) HASTA QUE EL MONITOR SE REAUTENTICA
+    public static volatile boolean claves_revocadas = false;
+
     //EL HILO DE LA CONEXION CON CENTRAL (NULL SI NUNCA SE HA LANZADO)
     public static volatile Hilo_Conexion conexion = null;
 
@@ -221,6 +224,7 @@ public class WM_WS_M{
                 System.out.println("3. DESCONECTAR DE CENTRAL");
                 System.out.println("4. DAR DE BAJA EN WM_REGISTRY");
                 System.out.println("5. VER EL ESTADO");
+                System.out.println("6. REAUTENTICAR EN CENTRAL (CLAVE NUEVA)");
                 System.out.println("OPCION: ");
 
                 opcion = buffer.readLine();
@@ -252,6 +256,10 @@ public class WM_WS_M{
 
                     case "5":
                         verEstado();
+                    break;
+
+                    case "6":
+                        reautenticar();
                     break;
 
                     default:
@@ -326,6 +334,21 @@ public class WM_WS_M{
         }
     }
 
+    //OPCION 6: REAUTENTICAR. SE CIERRA LA CONEXION CON CENTRAL Y SE VUELVE A ABRIR CON UN AUTENTICAR NUEVO
+    //SI CENTRAL HABIA REVOCADO LAS CLAVES, LA RESPUESTA TRAE UNA CLAVE NUEVA Y LA ESTACION VUELVE A ESTAR EN SERVICIO
+    //(CENTRAL TARDA HASTA 3 SEGUNDOS EN VER QUE LA CONEXION ANTERIOR SE HA CERRADO: PUEDE RESPONDER YA_CONECTADA Y SE REINTENTA)
+    public static void reautenticar(){
+        if(!tieneSecreto()){
+            System.out.println("LA ESTACION NO ESTA DADA DE ALTA: USA PRIMERO LA OPCION 1");
+            return;
+        }
+        if(conexionActiva()){
+            desconectar();
+        }
+        System.out.println("REAUTENTICANDO EN CENTRAL...");
+        conectar(null);
+    }
+
     //OPCION 5: LO QUE SABE EL MONITOR Y LO QUE DICE EL REGISTRY
     public static void verEstado(){
         System.out.println("ESTACION:  " + id_estacion + (ubicacion != null ? " (" + ubicacion + ")" : ""));
@@ -334,7 +357,7 @@ public class WM_WS_M{
             System.out.println("TOKEN:     " + (token == null ? "NINGUNO" : (tokenVigente() ? "VIGENTE" : "CADUCADO") + " (HASTA " + token_caduca + ")"));
         }
         System.out.println("CENTRAL:   " + estado());
-        System.out.println("CLAVE AES: " + (clave != null ? "RECIBIDA DE CENTRAL (NO SE MUESTRA)" : "NINGUNA"));
+        System.out.println("CLAVE AES: " + (clave != null ? "RECIBIDA DE CENTRAL (NO SE MUESTRA)" : (claves_revocadas ? "REVOCADA POR CENTRAL (OPCION 6)" : "NINGUNA")));
         System.out.println("MOTOR:     " + (engine_ok ? "OK" : "KO (CAIDO O AVERIADO)"));
 
         String secreto = leerSecreto();
@@ -356,6 +379,9 @@ public class WM_WS_M{
         Hilo_Conexion c = conexion;
         if(c == null || !c.activo){
             return "DESCONECTADA DE CENTRAL";
+        }
+        if(c.conectada && claves_revocadas){
+            return "CONECTADA A CENTRAL, CON LAS CLAVES REVOCADAS (OPCION 6)";
         }
         if(c.conectada){
             return "CONECTADA A CENTRAL";

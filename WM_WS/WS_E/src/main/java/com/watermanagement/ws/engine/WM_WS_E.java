@@ -39,6 +39,9 @@ public class WM_WS_E{
     //TRUE MIENTRAS LO QUE LLEGA DE CENTRAL NO SE PUEDE DESCIFRAR (LO CAMBIA Hilo_Kafka_Engine)
     public static volatile boolean error_cifrado = false;
 
+    //TRUE DESDE QUE CENTRAL REVOCA LAS CLAVES HASTA QUE EL MONITOR SE VUELVE A AUTENTICAR Y LLEGA UNA CLAVE NUEVA
+    public static volatile boolean claves_revocadas = false;
+
     //RIEGO EN MARCHA (NULL = VALVULA CERRADA). SOLO SE TOCA DENTRO DE LOS METODOS synchronized DE ESTA CLASE,
     //PORQUE LO USAN VARIOS HILOS: EL CONSUMIDOR DE ORDENES, EL HILO DEL RIEGO, EL MENU Y EL HILO DEL MONITOR
     public static Riego riego_actual = null;
@@ -93,6 +96,19 @@ public class WM_WS_E{
         }
     }
 
+    //REVOCAR (ORDEN DE CENTRAL): SE PARA EL RIEGO SI LO HAY (SU FIN SALE TODAVIA CON LA CLAVE ANTIGUA), SE CONFIRMA CON
+    //REVOCADA#ID (TAMBIEN CON LA ANTIGUA) Y SE BORRA LA CLAVE. SIN CLAVE NO SE PUEDE REGAR NI HABLAR CON CENTRAL HASTA QUE
+    //EL MONITOR SE VUELVA A AUTENTICAR Y NOS PASE LA NUEVA
+    public static synchronized void revocar(){
+        terminarRiego("CLAVES_REVOCADAS");
+        enviarCentral("REVOCADA#" + id_estacion);
+        clave = null;
+        clave_simulada = null;
+        error_cifrado = false;
+        claves_revocadas = true;
+        System.out.println("CENTRAL HA REVOCADO LAS CLAVES: ESTACION FUERA DE SERVICIO HASTA QUE EL MONITOR SE VUELVA A AUTENTICAR");
+    }
+
     //MENU: SIMULA UNA CLAVE CAMBIADA EN ESTE EXTREMO (O RESTAURA LA BUENA)
     //CON LA CLAVE CAMBIADA NI CENTRAL ENTIENDE AL ENGINE NI EL ENGINE A CENTRAL: LOS DOS LO MUESTRAN, Y EL FRONT TAMBIEN
     //AL RESTAURARLA, EL SIGUIENTE LATIDO YA SE ENTIENDE Y TODO SE RECUPERA SOLO
@@ -131,6 +147,9 @@ public class WM_WS_E{
         }
         if(alerta_clima){
             return "ALERTA_DE_CLIMA";
+        }
+        if(clave == null){
+            return "SIN_CLAVE_AES";
         }
         if(riego_actual != null){
             return "ESTACION_OCUPADA";
@@ -366,7 +385,9 @@ public class WM_WS_E{
             while(true){
                 System.out.println();
                 String texto_clave;
-                if(clave == null){
+                if(clave == null && claves_revocadas){
+                    texto_clave = " [SIN CLAVE AES: REVOCADA POR CENTRAL]";
+                }else if(clave == null){
                     texto_clave = " [SIN CLAVE AES]";
                 }else if(clave_simulada != null){
                     texto_clave = " [CLAVE CAMBIADA (SIMULADA)]";
