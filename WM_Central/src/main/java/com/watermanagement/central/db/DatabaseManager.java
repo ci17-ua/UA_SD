@@ -240,6 +240,36 @@ public class DatabaseManager{
     }
 
     //------------------------------------------------------------------------------------------------------------------------------------
+    //TABLA claves: LA CLAVE AES DE CADA ESTACION (LA ESCRIBE CENTRAL; API_Central SOLO DICE SI EXISTE, NUNCA LA LEE)
+
+    //LA CLAVE DE UNA ESTACION, O NULL SI TODAVIA NO TIENE
+    public String clave(String id) throws SQLException{
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement("SELECT clave FROM claves WHERE id_estacion = ?")){
+            ps.setString(1, id);
+            try(ResultSet rs = ps.executeQuery()){
+                if(rs.next()){
+                    return rs.getString(1);
+                }
+                return null;
+            }
+        }
+    }
+
+    //GUARDA LA CLAVE DE UNA ESTACION (SI YA TENIA, LA SUSTITUYE)
+    public void guardarClave(String id, String clave) throws SQLException{
+        String consulta = "INSERT INTO claves (id_estacion, clave, creada) VALUES (?, ?, ?) "
+                        + "ON CONFLICT(id_estacion) DO UPDATE SET clave = excluded.clave, creada = excluded.creada";
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement(consulta)){
+            ps.setString(1, id);
+            ps.setString(2, clave);
+            ps.setString(3, EsquemaBD.ahora());
+            ps.executeUpdate();
+        }
+    }
+
+    //------------------------------------------------------------------------------------------------------------------------------------
     //TABLA clima: LA ESCRIBE API_Central CON LO QUE LE ENVIA WM_W. CENTRAL SOLO LA LEE (CADA SEGUNDO, DESDE Hilo_Clima)
 
     //EL CLIMA DE UNA ESTACION QUE LE IMPORTA A CENTRAL: SI HAY ALERTA, POR QUE Y EN QUE CIUDAD

@@ -3,10 +3,12 @@ package com.watermanagement.central;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import javax.net.ssl.SSLContext;
 
 import com.watermanagement.central.auditoria.Auditoria;
 import com.watermanagement.central.db.DatabaseManager;
 import com.watermanagement.central.db.EsquemaBD;
+import com.watermanagement.central.seguridad.AlmacenTLS;
 import com.watermanagement.central.kafka.ProductorKafka;
 import com.watermanagement.central.web.Consola;
 import com.watermanagement.central.web.DashboardServer;
@@ -59,6 +61,26 @@ public class WM_Central{
         System.out.println("Fichero de auditoria: " + rutaAuditoria);
 
         //--------------------------------------------------------------------------------------------------------------------------------
+        //CERTIFICADO DEL SOCKET TLS CON LOS MONITORS (EL MISMO QUE WM_Registry). SIN EL, CENTRAL NO ARRANCA
+        //  WM_KEYSTORE           ALMACEN PKCS12 (POR DEFECTO servidor.p12; EN DOCKER /certificados/servidor.p12)
+        //  WM_KEYSTORE_PASSWORD  SU CONTRASEÑA (EN secretos.env, QUE NO SE SUBE A GITHUB)
+        String rutaAlmacen = System.getenv().getOrDefault("WM_KEYSTORE", "servidor.p12");
+        String claveAlmacen = System.getenv("WM_KEYSTORE_PASSWORD");
+        SSLContext ssl = null;
+        if(claveAlmacen == null || claveAlmacen.isEmpty()){
+            System.err.println("FALTA LA VARIABLE WM_KEYSTORE_PASSWORD CON LA CONTRASEÑA DEL CERTIFICADO!! (VA EN secretos.env)");
+            System.exit(1);
+        }
+        try{
+            ssl = AlmacenTLS.crear(rutaAlmacen, claveAlmacen.toCharArray());
+            System.out.println("Certificado del socket TLS: " + rutaAlmacen);
+        }catch(Exception e){
+            System.err.println("NO SE HA PODIDO CARGAR EL CERTIFICADO " + rutaAlmacen + "!! (¿EXISTE? ¿ES CORRECTA LA CONTRASEÑA?)");
+            System.err.println("Error: " + e.toString());
+            System.exit(1);
+        }
+
+        //--------------------------------------------------------------------------------------------------------------------------------
         //CARGAR LAS ESTACIONES DE LA BBDD A MEMORIA
         //TODAS EMPIEZAN DESCONECTADAS (TAMBIEN EN LA BD) Y CON SUS INDICADORES: BLOQUEADA, ALERTA DE CLIMA Y CLAVES REVOCADAS
         Map<String, Estacion> registro = new ConcurrentHashMap<>();
@@ -93,7 +115,7 @@ public class WM_Central{
 
         //--------------------------------------------------------------------------------------------------------------------------------
         //HILO QUE ACEPTA CONEXIONES DE ESTACIONES
-        Thread aceptador = new Hilo_Acept_Sock(puerto_monitor, dbmg, registro, productor);
+        Thread aceptador = new Hilo_Acept_Sock(puerto_monitor, dbmg, registro, productor, ssl);
         System.out.println("SE ACABA DE DELEGAR LA ACEPTACION DE ESTACIONES A OTRO HILO!!");
         aceptador.start();
 

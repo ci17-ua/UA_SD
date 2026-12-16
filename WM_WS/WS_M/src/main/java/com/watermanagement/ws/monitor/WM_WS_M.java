@@ -5,11 +5,13 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Instant;
+import javax.net.ssl.SSLContext;
 
 //MONITOR DE UNA ESTACION
 //  - VIGILA AL MOTOR (Hilo_Motor): LE DA SU ID Y LE PREGUNTA SALUD CADA SEGUNDO
 //  - SE DA DE ALTA, PIDE TOKENS Y SE DA DE BAJA EN WM_Registry POR HTTPS (ClienteRegistry)
-//  - SE AUTENTICA EN CENTRAL CON EL TOKEN Y LE ENVIA VIDA CADA SEGUNDO (Hilo_Conexion)
+//  - SE AUTENTICA EN CENTRAL CON EL TOKEN POR UN SOCKET TLS Y LE ENVIA VIDA CADA SEGUNDO (Hilo_Conexion)
+//  - RECIBE DE CENTRAL LA CLAVE AES DE LA ESTACION Y SE LA PASA A SU MOTOR (Hilo_Motor)
 //
 //USO: /puerto_escucha_motor /IP_central /puerto_central /ID_estacion [/ubicacion]
 //  CON UBICACION: MODO AUTOMATICO. SI NO TIENE SECRETO SE DA DE ALTA SOLO, Y SE CONECTA A CENTRAL SIN TOCAR NADA
@@ -35,12 +37,17 @@ public class WM_WS_M{
     public static String ubicacion;                       //NULL SI NO SE PASO (MODO MANUAL)
     public static String ip_central;
     public static int puerto_central;
+    public static SSLContext ssl;                         //SOLO CONFIA EN EL CERTIFICADO DE LA NUBE (REGISTRY Y CENTRAL)
     public static ClienteRegistry registry;
     public static File fichero_secreto;                   //<WM_SECRETOS_DIR>/secreto-<ID>.txt
 
     //EL TOKEN SOLO SE GUARDA EN MEMORIA: DURA 5 MINUTOS Y SE PIDE OTRO CUANDO HACE FALTA
     private static String token = null;
     private static Instant token_caduca = null;
+
+    //LA CLAVE AES DE LA ESTACION: LLEGA DE CENTRAL EN LA RESPUESTA A AUTENTICAR (OK#<clave>) Y Hilo_Motor SE LA PASA AL MOTOR
+    //SOLO EN MEMORIA: EN CADA AUTENTICACION CENTRAL LA VUELVE A ENTREGAR
+    public static volatile String clave = null;
 
     //EL HILO DE LA CONEXION CON CENTRAL (NULL SI NUNCA SE HA LANZADO)
     public static volatile Hilo_Conexion conexion = null;
@@ -95,9 +102,10 @@ public class WM_WS_M{
         token_caduca = null;
     }
 
-    //LA ESTACION YA NO ESTA REGISTRADA: EL SECRETO Y EL TOKEN YA NO SIRVEN
+    //LA ESTACION YA NO ESTA REGISTRADA: EL SECRETO, EL TOKEN Y LA CLAVE YA NO SIRVEN
     public static synchronized void olvidarCredenciales(){
         olvidarToken();
+        clave = null;
         if(fichero_secreto.exists() && !fichero_secreto.delete()){
             System.err.println("NO SE HA PODIDO BORRAR EL SECRETO " + fichero_secreto);
         }
@@ -326,6 +334,7 @@ public class WM_WS_M{
             System.out.println("TOKEN:     " + (token == null ? "NINGUNO" : (tokenVigente() ? "VIGENTE" : "CADUCADO") + " (HASTA " + token_caduca + ")"));
         }
         System.out.println("CENTRAL:   " + estado());
+        System.out.println("CLAVE AES: " + (clave != null ? "RECIBIDA DE CENTRAL (NO SE MUESTRA)" : "NINGUNA"));
         System.out.println("MOTOR:     " + (engine_ok ? "OK" : "KO (CAIDO O AVERIADO)"));
 
         String secreto = leerSecreto();
@@ -398,7 +407,8 @@ public class WM_WS_M{
             System.exit(1);
         }
         try{
-            registry = new ClienteRegistry(url_registry, certificado);
+            ssl = Certificado.confianza(certificado);
+            registry = new ClienteRegistry(url_registry, ssl);
         }catch(Exception e){
             System.err.println("NO SE HA PODIDO CARGAR EL CERTIFICADO " + certificado + "!!");
             System.err.println("Error: " + e.toString());

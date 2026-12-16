@@ -28,6 +28,10 @@ public class WM_WS_E{
     public static volatile boolean alerta_clima = false;
     public static volatile String motivo_alerta = null;
 
+    //CLAVE AES DE LA ESTACION (BASE64): LA GENERA CENTRAL, VIAJA AL MONITOR POR EL SOCKET TLS Y EL MONITOR NOS LA PASA (CLAVE#)
+    //SOLO EN MEMORIA: SI EL ENGINE SE REINICIA, EL MONITOR SE LA VUELVE A ENVIAR. EN LA CAPA 7 CIFRA LOS MENSAJES DE KAFKA
+    public static volatile String clave = null;
+
     //RIEGO EN MARCHA (NULL = VALVULA CERRADA). SOLO SE TOCA DENTRO DE LOS METODOS synchronized DE ESTA CLASE,
     //PORQUE LO USAN VARIOS HILOS: EL CONSUMIDOR DE ORDENES, EL HILO DEL RIEGO, EL MENU Y EL HILO DEL MONITOR
     public static Riego riego_actual = null;
@@ -312,7 +316,7 @@ public class WM_WS_E{
         try{
             while(true){
                 System.out.println();
-                System.out.println("----- ESTACION " + id_estacion + ": " + estado() + " -----");
+                System.out.println("----- ESTACION " + id_estacion + ": " + estado() + (clave != null ? " [CON CLAVE AES]" : " [SIN CLAVE AES]") + " -----");
                 if(averia){
                     System.out.println("1. REPARAR LA AVERIA");
                 }else{

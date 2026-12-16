@@ -27,6 +27,7 @@ public class Estacion{
     public Riego riegoActual;
     public double litrosTotales;   //AGUA SUMINISTRADA EN LOS RIEGOS TERMINADOS (SE GUARDA EN LA BD: SOBREVIVE A LOS REINICIOS)
     public volatile boolean dadaDeBaja;   //LA HA DADO DE BAJA WM_Registry: SU Hilo_Central CORTA LA CONEXION EN EL SIGUIENTE VIDA
+    public volatile String clave;         //CLAVE AES-256 EN BASE64 (NULL HASTA QUE SE AUTENTICA): LA DE LA TABLA claves
 
     //ESTACION SIN INDICADORES Y DESCONECTADA: LA DE UN ALTA NUEVA. AL CARGARLAS DE LA BD, DatabaseManager RELLENA LO DEMAS
     public Estacion(String idEstacion, String ubicacion){
@@ -42,6 +43,7 @@ public class Estacion{
         this.riegoActual = null;
         this.litrosTotales = 0;
         this.dadaDeBaja = false;
+        this.clave = null;
     }
 
     //TRUE SI ALGUN MOTIVO LA DEJA FUERA DE SERVICIO (BLOQUEO, CLIMA O CLAVES REVOCADAS)

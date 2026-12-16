@@ -2,12 +2,14 @@ package com.watermanagement.ws.monitor;
 
 import java.io.*;
 import java.net.*;
+import javax.net.ssl.*;
 
 //HILO QUE MANTIENE LA CONEXION DEL MONITOR CON CENTRAL
 //  1. SI EL MONITOR NO TIENE SECRETO: EN MODO AUTOMATICO (SE PASO LA UBICACION) SE DA DE ALTA EN WM_Registry;
 //     SI NO, SE PARA Y HAY QUE DARSE DE ALTA DESDE EL MENU
 //  2. SI NO TIENE TOKEN O LE HA CADUCADO, PIDE UNO NUEVO AL REGISTRY CON SU SECRETO
-//  3. SE CONECTA A CENTRAL CON AUTENTICAR#ID#TOKEN Y, SI VA BIEN, ENVIA VIDA CADA SEGUNDO
+//  3. SE CONECTA A CENTRAL POR UN SOCKET TLS CON AUTENTICAR#ID#TOKEN. SI VA BIEN, CENTRAL LE DA LA CLAVE AES (OK#<clave>)
+//     Y EL MONITOR LE ENVIA VIDA CADA SEGUNDO
 //SI CENTRAL O EL REGISTRY NO RESPONDEN, LO AVISA Y LO VUELVE A INTENTAR CADA 3 SEGUNDOS
 //SE PARA SOLO SI LA ESTACION SE DA DE BAJA, O DESDE EL MENU (DESCONECTAR O BAJA)
 public class Hilo_Conexion extends Thread{
@@ -111,17 +113,30 @@ public class Hilo_Conexion extends Thread{
         String id = WM_WS_M.id_estacion;
 
         //try-with-resources: EL SOCKET SE CIERRA SOLO AL SALIR DEL try, PASE LO QUE PASE
-        try(Socket s = new Socket(ip_central, puerto_central)){
+        //SOCKET TLS: SOLO SE ACEPTA EL CERTIFICADO DE LA NUBE, Y TIENE QUE SER PARA LA DIRECCION A LA QUE NOS CONECTAMOS
+        //(setEndpointIdentificationAlgorithm("HTTPS"): COMPRUEBA QUE ip_central ESTA EN EL SAN DEL CERTIFICADO, COMO HACE HTTPS)
+        try(SSLSocket s = (SSLSocket) WM_WS_M.ssl.getSocketFactory().createSocket(ip_central, puerto_central)){
             socket = s;
 
-            //SI CENTRAL TARDA MAS DE 3 SEGUNDOS EN RESPONDER, leeSocket LANZA SocketTimeoutException
+            //SI CENTRAL TARDA MAS DE 3 SEGUNDOS EN RESPONDER, leeSocket LANZA SocketTimeoutException (TAMBIEN EN EL SALUDO TLS)
             s.setSoTimeout(3000);
+
+            SSLParameters parametros = s.getSSLParameters();
+            parametros.setEndpointIdentificationAlgorithm("HTTPS");
+            s.setSSLParameters(parametros);
+            s.startHandshake();
 
             //EL MONITOR ES EL CLIENTE: ABRE LA COMUNICACION CON ENQ Y CENTRAL LE CONTESTA ACK
             Trama.enviarEnq(s);
 
             WM_WS_M.escribeSocket(s, "AUTENTICAR#" + id + "#" + WM_WS_M.getToken());
             cadena = WM_WS_M.leeSocket(s);
+
+            //OK#<clave>: AUTENTICADA. LA CLAVE AES SE GUARDA PARA PASARSELA AL MOTOR
+            if(cadena.startsWith("OK#") && cadena.length() > 3){
+                WM_WS_M.clave = cadena.substring(3);
+                cadena = "OK";
+            }
 
             switch(cadena){
                 case "OK":
@@ -154,7 +169,10 @@ public class Hilo_Conexion extends Thread{
             }
 
             conectada = true;
-            System.out.println("AUTENTICACION CORRECTA EN CENTRAL!!");
+            System.out.println("AUTENTICACION CORRECTA EN CENTRAL (CANAL TLS: " + s.getSession().getProtocol() + ")!!");
+            if(WM_WS_M.clave != null){
+                System.out.println("CLAVE AES RECIBIDA DE CENTRAL: SE LE PASA AL MOTOR");
+            }
 
             //BUCLE DE VIDA: CADA SEGUNDO SE ENVIA VIDA#ID#OK O VIDA#ID#KO SEGUN EL MOTOR Y SE ESPERA EL OK DE CENTRAL
             //EL ESTADO SOLO SE MUESTRA POR PANTALLA CUANDO CAMBIA, PARA NO LLENARLA CADA SEGUNDO
@@ -194,6 +212,11 @@ public class Hilo_Conexion extends Thread{
                 Thread.sleep(1000);
             }
 
+        }catch(SSLException e){
+            //EL SERVIDOR NO TIENE NUESTRO CERTIFICADO (O NO ES PARA ESA DIRECCION): NO ES CENTRAL, O NO HABLA TLS
+            if(activo){
+                System.err.println("NO SE HA PODIDO ESTABLECER EL CANAL SEGURO CON WM_CENTRAL!! (" + e.getMessage() + ")");
+            }
         }catch(IOException e){
             if(!activo){
                 //LO HA CERRADO EL MENU: NO ES UN ERROR

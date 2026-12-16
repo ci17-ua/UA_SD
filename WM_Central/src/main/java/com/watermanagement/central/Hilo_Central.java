@@ -7,12 +7,15 @@ import java.util.*;
 import com.watermanagement.central.auditoria.Auditoria;
 import com.watermanagement.central.db.DatabaseManager;
 import com.watermanagement.central.kafka.ProductorKafka;
+import com.watermanagement.central.seguridad.ClavesAES;
 import com.watermanagement.central.seguridad.Tokens;
 
 import java.io.*;
+import javax.net.ssl.SSLException;
 
-//HILO QUE ATIENDE A UN MONITOR (UNO POR CONEXION)
+//HILO QUE ATIENDE A UN MONITOR (UNO POR CONEXION), POR UN SOCKET TLS
 //  - AUTENTICAR#ID#TOKEN: EL TOKEN LO HA DADO WM_Registry Y CENTRAL LO COMPRUEBA EN LA BD (TABLA credenciales)
+//    SI ES CORRECTO RESPONDE OK#<clave>: LA CLAVE AES DE LA ESTACION, QUE EL MONITOR LE PASA A SU ENGINE
 //  - DESPUES, UN VIDA CADA SEGUNDO HASTA QUE EL MONITOR SE VA, SE CAE O LA ESTACION SE DA DE BAJA
 //EL ALTA YA NO VA POR AQUI: SE HACE EN WM_Registry POR HTTPS
 public class Hilo_Central extends Thread{
@@ -75,6 +78,12 @@ public class Hilo_Central extends Thread{
         }catch(SocketTimeoutException e){
             if(estacion != null){
                 System.out.println("LA ESTACION " + estacion.idEstacion + " LLEVA 3 SEGUNDOS SIN ENVIAR VIDA");
+            }
+        }catch(SSLException e){
+            //EL CLIENTE NO HABLA TLS, O NO HA ACEPTADO NUESTRO CERTIFICADO
+            System.out.println("CONEXION RECHAZADA DESDE " + ip + ": NO SE HA PODIDO ESTABLECER EL CANAL SEGURO (" + e.getMessage() + ")");
+            if(estacion == null){
+                Auditoria.registrar("DESCONOCIDO", ip, "AUTENTICACION_KO", Auditoria.AVISO, "SIN TLS: " + e.getMessage());
             }
         }catch(IOException e){
             //EL MONITOR HA CERRADO LA CONEXION O SE HA CAIDO
@@ -164,6 +173,25 @@ public class Hilo_Central extends Thread{
             return;
         }
 
+        //CLAVE AES DE LA ESTACION: LA QUE YA TENIA EN LA BD, O UNA NUEVA (LA PRIMERA VEZ O DESPUES DE REVOCARLA)
+        //SE OBTIENE ANTES DE CONECTARLA: SIN CLAVE NO PODRIA ENTENDERSE CON SU ENGINE
+        String clave;
+        try{
+            clave = dbmg.clave(id);
+            if(clave == null){
+                clave = ClavesAES.nueva();
+                dbmg.guardarClave(id, clave);
+                System.out.println("CLAVE AES NUEVA PARA " + id);
+                Auditoria.registrar(id, ip, "CLAVE_GENERADA", Auditoria.INFO, "AES-256");
+            }
+        }catch(SQLException ex){
+            System.err.println("NO SE PUEDE OBTENER LA CLAVE AES DE " + id + " DE LA BBDD!!");
+            System.err.println("Error: " + ex.toString());
+            Auditoria.registrar(id, ip, "AUTENTICACION_KO", Auditoria.ERROR, "ERROR_BD (CLAVE)");
+            escribeSocket(socket_cliente, "KO#ERROR_BD");
+            return;
+        }
+
         //YA CONECTADA
         //autenticar() COMPRUEBA Y CAMBIA EL ESTADO A LA VEZ, Y GUARDA LA IP DEL MONITOR
         if(!e.autenticar(ip)){
@@ -175,11 +203,14 @@ public class Hilo_Central extends Thread{
 
         //REGISTRADA, CON TOKEN VALIDO Y DESCONECTADA: A PARTIR DE AQUI, SI LA CONEXION SE CORTA, EL finally LA DESCONECTA
         estacion = e;
+        e.clave = clave;
         guardarEstado();
 
         System.out.println("AUTENTICACION CORRECTA DE " + id + " DESDE " + ip + ": " + e.getEstado());
         Auditoria.registrar(id, ip, "AUTENTICACION_OK", Auditoria.INFO, e.getEstado().name());
-        escribeSocket(socket_cliente, "OK");
+
+        //OK#<clave>: LA CLAVE VIAJA DENTRO DEL CANAL TLS, NUNCA EN CLARO
+        escribeSocket(socket_cliente, "OK#" + clave);
 
         //UN ENGINE REINICIADO NO RECUERDA QUE ESTABA BLOQUEADO NI QUE HABIA ALERTA DE CLIMA (NO LEE LAS ORDENES ANTIGUAS):
         //SE LE VUELVE A DECIR

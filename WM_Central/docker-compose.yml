@@ -86,8 +86,11 @@ services:
       - "8080:8080"                 # Panel web
     # puerto_escucha_monitor IP_kafka puerto_kafka puerto_panel_web (Central esta en este compose: entra a Kafka por INTERNO)
     command: ["9090", "kafka", "9093", "8080"]
+    env_file:
+      - secretos.env
     volumes:
       - central-datos:/data         # WM_DB_PATH=/data/watermanagement.db (lo fija el Dockerfile)
+      - ../certificados/servidor.p12:/certificados/servidor.p12:ro
     stdin_open: true                # Central tiene menu: hace falta para docker attach
     tty: true
 

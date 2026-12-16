@@ -39,6 +39,7 @@ COPY --from=builder /build/target/WM_Central-1.0-SNAPSHOT.jar WM_Central.jar
 # y se vuelva a crear el contenedor (Central recupera las estaciones).
 ENV WM_DB_PATH=/data/watermanagement.db
 ENV WM_AUDITORIA_PATH=/data/auditoria.jsonl
+ENV WM_KEYSTORE=/certificados/servidor.p12
 VOLUME ["/data"]
 
 # Puertos de Central (informativos: se publican con -p):

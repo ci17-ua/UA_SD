@@ -8,6 +8,7 @@ import java.net.*;
 //  - ABRE EL ServerSocket Y ESPERA A QUE SE CONECTE EL MOTOR
 //  - EL MOTOR ABRE LA COMUNICACION CON ENQ Y EL MONITOR LE CONTESTA ACK
 //  - LE ENVIA ID#ID_ESTACION PARA QUE SEPA QUE ESTACION ES
+//  - CUANDO HAY CLAVE AES (LA DA CENTRAL AL AUTENTICARSE) O CAMBIA, LE ENVIA CLAVE#<clave>
 //  - CADA SEGUNDO LE ENVIA SALUD Y GUARDA SU RESPUESTA EN WM_WS_M.engine_ok, QUE LEE EL BUCLE DE VIDA
 //  - SI EL MOTOR SE CAE O DEJA DE RESPONDER, PONE engine_ok A FALSE Y VUELVE A ESPERAR A QUE SE CONECTE
 public class Hilo_Motor extends Thread{
@@ -53,7 +54,18 @@ public class Hilo_Motor extends Thread{
 
                 //BUCLE DE SALUD: CADA SEGUNDO SE PREGUNTA AL MOTOR Y SE GUARDA SU RESPUESTA
                 //NO SE MUESTRA NADA AQUI: EL BUCLE DE VIDA YA AVISA CUANDO CAMBIA EL ESTADO
+                //ANTES, SI HAY UNA CLAVE QUE ESTE MOTOR TODAVIA NO TIENE, SE LE ENVIA (SIN RESPUESTA: LA TRAMA YA LLEVA SU ACK)
+                //clave_enviada EMPIEZA VACIA EN CADA CONEXION: UN MOTOR REINICIADO VUELVE A RECIBIR LA CLAVE
+                String clave_enviada = null;
+                String clave;
                 while(true){
+                    clave = WM_WS_M.clave;
+                    if(clave != null && !clave.equals(clave_enviada)){
+                        WM_WS_M.escribeSocket(socket_motor, "CLAVE#" + clave);
+                        clave_enviada = clave;
+                        System.out.println("CLAVE AES ENVIADA AL MOTOR");
+                    }
+
                     WM_WS_M.escribeSocket(socket_motor, "SALUD");
                     cadena = WM_WS_M.leeSocket(socket_motor);
 

@@ -3,14 +3,12 @@ package com.watermanagement.ws.monitor;
 import java.io.*;
 import java.net.URI;
 import java.net.http.*;
-import java.security.KeyStore;
-import java.security.cert.*;
 import java.time.Duration;
-import javax.net.ssl.*;
+import javax.net.ssl.SSLContext;
 
 //CLIENTE HTTPS DEL MONITOR CONTRA WM_Registry (HttpClient DEL JDK)
-//SOLO CONFIA EN EL CERTIFICADO DE LA NUBE (servidor.crt): SI ALGUIEN SE HACE PASAR POR EL REGISTRY CON OTRO CERTIFICADO,
-//LA CONEXION FALLA. ADEMAS JAVA COMPRUEBA QUE LA DIRECCION A LA QUE SE CONECTA ESTA EN EL CERTIFICADO (SAN)
+//SOLO CONFIA EN EL CERTIFICADO DE LA NUBE (Certificado.confianza): SI ALGUIEN SE HACE PASAR POR EL REGISTRY CON OTRO
+//CERTIFICADO, LA CONEXION FALLA. ADEMAS JAVA COMPRUEBA QUE LA DIRECCION A LA QUE SE CONECTA ESTA EN EL CERTIFICADO (SAN)
 //  POST   /api/estaciones             {"id", "ubicacion"}        -> 201 {"id", "secreto", "token", "caduca"}
 //  POST   /api/estaciones/{id}/token  (Authorization: Bearer)    -> 200 {"token", "caduca"}
 //  GET    /api/estaciones/{id}        (Authorization: Bearer)    -> 200 {"id", "ubicacion", "fecha_alta", "token_caduca"}
@@ -48,28 +46,13 @@ public class ClienteRegistry{
     }
 
     //direccion: https://<IP>:8443 (LO QUE VA EN WM_REGISTRY_URL)
-    //certificado: EL FICHERO servidor.crt (PEM)
-    public ClienteRegistry(String direccion, String certificado) throws Exception{
+    //ssl: EL QUE SOLO CONFIA EN EL CERTIFICADO DE LA NUBE (Certificado.confianza)
+    public ClienteRegistry(String direccion, SSLContext ssl){
         String base = direccion.trim();
         while(base.endsWith("/")){
             base = base.substring(0, base.length() - 1);
         }
         this.url = base + "/api/estaciones";
-
-        //ALMACEN DE CONFIANZA CON UN UNICO CERTIFICADO: EL DE LA NUBE (NI SIQUIERA LOS DE LAS AUTORIDADES DE INTERNET)
-        X509Certificate cert;
-        try(InputStream entrada = new FileInputStream(certificado)){
-            cert = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(entrada);
-        }
-        KeyStore confianza = KeyStore.getInstance(KeyStore.getDefaultType());
-        confianza.load(null, null);
-        confianza.setCertificateEntry("watermanagement", cert);
-
-        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        tmf.init(confianza);
-        SSLContext ssl = SSLContext.getInstance("TLS");
-        ssl.init(null, tmf.getTrustManagers(), null);
-
         cliente = HttpClient.newBuilder().sslContext(ssl).connectTimeout(MAX_ESPERA).build();
     }
 

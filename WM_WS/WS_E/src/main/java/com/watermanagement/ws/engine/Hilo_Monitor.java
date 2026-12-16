@@ -8,6 +8,7 @@ import java.net.*;
 //  - SE CONECTA AL MONITOR (SI NO ESTA, REINTENTA CADA 3 SEGUNDOS) Y ABRE LA COMUNICACION CON ENQ
 //  - EL PRIMER MENSAJE DEL MONITOR ES ID#ID_ESTACION: ASI SABE EL MOTOR QUE ESTACION ES
 //  - DESPUES RESPONDE OK O KO A CADA SALUD
+//  - CLAVE#<clave>: LA CLAVE AES QUE CENTRAL LE HA DADO AL MONITOR. SE GUARDA (EN LA CAPA 7 CIFRA LOS MENSAJES DE KAFKA)
 //  - SI PASAN 3 SEGUNDOS SIN SALUD O SE CORTA LA CONEXION, EL MONITOR HA CAIDO: SIN MONITOR NO SE RIEGA
 public class Hilo_Monitor extends Thread{
 
@@ -66,6 +67,18 @@ public class Hilo_Monitor extends Thread{
 
                     while(true){
                         cadena = WM_WS_E.leeSocket(socket_monitor);
+
+                        //CLAVE#<clave>: NO SE RESPONDE (LA TRAMA YA SE HA CONFIRMADO CON ACK). NUNCA SE MUESTRA LA CLAVE
+                        if(cadena.startsWith("CLAVE#") && cadena.length() > 6){
+                            String recibida = cadena.substring(6);
+                            if(WM_WS_E.clave == null){
+                                System.out.println("CLAVE AES RECIBIDA DEL MONITOR");
+                            }else if(!WM_WS_E.clave.equals(recibida)){
+                                System.out.println("CLAVE AES NUEVA RECIBIDA DEL MONITOR (SUSTITUYE A LA ANTERIOR)");
+                            }
+                            WM_WS_E.clave = recibida;
+                            continue;
+                        }
 
                         if(!cadena.equals("SALUD")){
                             System.out.println("MENSAJE INESPERADO DEL MONITOR: " + cadena);
