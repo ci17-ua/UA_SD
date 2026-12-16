@@ -256,7 +256,7 @@ public class Hilo_Central extends Thread{
                         //(SI EL ENGINE ESTA VIVO, PARA Y ENVIA FIN; SI ESTA CAIDO, ENVIARA EL FIN AL VOLVER)
                         riego = estacion.getRiego();
                         if(riego != null){
-                            productor.enviar("ordenes-ws", estacion.idEstacion, "PARAR#" + estacion.idEstacion + "#FUGA");
+                            CanalWS.enviar(estacion, "PARAR#" + estacion.idEstacion + "#FUGA");
                             System.out.println("ORDEN PARAR ENVIADA A " + estacion.idEstacion);
                             Hilo_Kafka_Central.avisar(productor, dbmg, "PASO", riego.idPeticion, riego.idOperario,
                                                       "LA ESTACION " + estacion.idEstacion + " TIENE UNA FUGA O UNA AVERIA: SE PARA EL RIEGO");
@@ -292,12 +292,12 @@ public class Hilo_Central extends Thread{
     //  - ALERTA_CLIMA#ID#MOTIVO SI HAY ALERTA DE CLIMA
     public void reenviarOrdenes(){
         if(estacion.estaBloqueada()){
-            if(productor.enviar("ordenes-ws", estacion.idEstacion, "BLOQUEAR#" + estacion.idEstacion)){
+            if(CanalWS.enviar(estacion, "BLOQUEAR#" + estacion.idEstacion)){
                 System.out.println("ORDEN BLOQUEAR REENVIADA A " + estacion.idEstacion + " (SIGUE FUERA DE SERVICIO)");
             }
         }
         if(estacion.tieneAlertaClima()){
-            Hilo_Clima.enviarAlerta(productor, estacion);
+            Hilo_Clima.enviarAlerta(estacion);
         }
     }
 
@@ -311,4 +311,4 @@ public class Hilo_Central extends Thread{
             System.err.println("Error: " + e.toString());
         }
     }
-}
+}

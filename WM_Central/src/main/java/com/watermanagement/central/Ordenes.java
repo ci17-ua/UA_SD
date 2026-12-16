@@ -84,7 +84,7 @@ public class Ordenes{
             Auditoria.registrar("CENTRAL", null, "BLOQUEO", Auditoria.AVISO, e.idEstacion);
 
             //BLOQUEAR#ID_ESTACION (CLAVE: LA ESTACION, PARA QUE LLEGUE DETRAS DE SUS ORDENES ANTERIORES)
-            if(productor.enviar("ordenes-ws", e.idEstacion, "BLOQUEAR#" + e.idEstacion)){
+            if(CanalWS.enviar(e, "BLOQUEAR#" + e.idEstacion)){
                 resultado = linea(resultado, "ESTACION " + e.idEstacion + " BLOQUEADA: FUERA DE SERVICIO");
             }else{
                 resultado = linea(resultado, "ESTACION " + e.idEstacion + " FUERA DE SERVICIO EN CENTRAL, PERO NO SE HA PODIDO ENVIAR LA ORDEN A SU ENGINE");
@@ -118,7 +118,7 @@ public class Ordenes{
             Auditoria.registrar("CENTRAL", null, "ACTIVACION", Auditoria.INFO, e.idEstacion + ": " + e.getEstado());
 
             //ACTIVAR#ID_ESTACION
-            if(productor.enviar("ordenes-ws", e.idEstacion, "ACTIVAR#" + e.idEstacion)){
+            if(CanalWS.enviar(e, "ACTIVAR#" + e.idEstacion)){
                 resultado = linea(resultado, "ESTACION " + e.idEstacion + " ACTIVADA: " + e.getEstado());
             }else{
                 resultado = linea(resultado, "ESTACION " + e.idEstacion + " ACTIVADA EN CENTRAL, PERO NO SE HA PODIDO ENVIAR LA ORDEN A SU ENGINE");

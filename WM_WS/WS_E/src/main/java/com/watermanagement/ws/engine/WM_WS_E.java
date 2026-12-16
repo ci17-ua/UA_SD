@@ -29,8 +29,15 @@ public class WM_WS_E{
     public static volatile String motivo_alerta = null;
 
     //CLAVE AES DE LA ESTACION (BASE64): LA GENERA CENTRAL, VIAJA AL MONITOR POR EL SOCKET TLS Y EL MONITOR NOS LA PASA (CLAVE#)
-    //SOLO EN MEMORIA: SI EL ENGINE SE REINICIA, EL MONITOR SE LA VUELVE A ENVIAR. EN LA CAPA 7 CIFRA LOS MENSAJES DE KAFKA
+    //SOLO EN MEMORIA: SI EL ENGINE SE REINICIA, EL MONITOR SE LA VUELVE A ENVIAR. CON ELLA SE CIFRA TODO LO QUE VA POR KAFKA
     public static volatile String clave = null;
+
+    //CLAVE CAMBIADA SIMULADA DESDE EL MENU (NULL: SE USA LA BUENA). PARA DEMOSTRAR QUE CON CLAVES DISTINTAS NO HAY COMUNICACION
+    //VA APARTE DE clave PARA QUE UN CLAVE# DEL MONITOR NO DESHAGA LA SIMULACION, Y PARA PODER RESTAURAR LA BUENA
+    public static volatile String clave_simulada = null;
+
+    //TRUE MIENTRAS LO QUE LLEGA DE CENTRAL NO SE PUEDE DESCIFRAR (LO CAMBIA Hilo_Kafka_Engine)
+    public static volatile boolean error_cifrado = false;
 
     //RIEGO EN MARCHA (NULL = VALVULA CERRADA). SOLO SE TOCA DENTRO DE LOS METODOS synchronized DE ESTA CLASE,
     //PORQUE LO USAN VARIOS HILOS: EL CONSUMIDOR DE ORDENES, EL HILO DEL RIEGO, EL MENU Y EL HILO DEL MONITOR
@@ -59,6 +66,48 @@ public class WM_WS_E{
 
     public static String leeSocket(Socket socket) throws IOException{
         return Trama.recibir(socket);
+    }
+
+    //------------------------------------------------------------------------------------------------------------------------------------
+    //CANAL CIFRADO CON CENTRAL POR KAFKA
+
+    //LA CLAVE CON LA QUE SE CIFRA Y DESCIFRA AHORA: LA SIMULADA SI HAY, SI NO LA BUENA
+    public static String claveEnUso(){
+        String simulada = clave_simulada;
+        return simulada != null ? simulada : clave;
+    }
+
+    //ENVIA UN MENSAJE CIFRADO A CENTRAL POR telemetria-ws (CLAVE DEL MENSAJE DE KAFKA: EL ID, EN CLARO)
+    //FALSE SI NO SE HA PODIDO: SIN CLAVE, ERROR DE CIFRADO O KAFKA NO RESPONDE
+    public static boolean enviarCentral(String mensaje){
+        String c = claveEnUso();
+        if(c == null || productor == null){
+            System.out.println("NO SE PUEDE ENVIAR " + mensaje.split("#")[0] + " A CENTRAL: TODAVIA NO HAY CLAVE AES");
+            return false;
+        }
+        try{
+            return productor.enviar("telemetria-ws", id_estacion, Cifrado.cifrar(mensaje, c, id_estacion));
+        }catch(java.security.GeneralSecurityException e){
+            System.err.println("NO SE HA PODIDO CIFRAR EL MENSAJE: " + e.getMessage());
+            return false;
+        }
+    }
+
+    //MENU: SIMULA UNA CLAVE CAMBIADA EN ESTE EXTREMO (O RESTAURA LA BUENA)
+    //CON LA CLAVE CAMBIADA NI CENTRAL ENTIENDE AL ENGINE NI EL ENGINE A CENTRAL: LOS DOS LO MUESTRAN, Y EL FRONT TAMBIEN
+    //AL RESTAURARLA, EL SIGUIENTE LATIDO YA SE ENTIENDE Y TODO SE RECUPERA SOLO
+    public static void cambiarClaveSimulada(){
+        if(clave_simulada == null){
+            if(clave == null){
+                System.out.println("TODAVIA NO HAY CLAVE AES: NO HAY NADA QUE CAMBIAR");
+                return;
+            }
+            clave_simulada = Cifrado.claveAleatoria();
+            System.out.println("CLAVE CAMBIADA (SIMULADA): A PARTIR DE AHORA CENTRAL Y ESTE ENGINE NO SE ENTIENDEN");
+        }else{
+            clave_simulada = null;
+            System.out.println("CLAVE RESTAURADA: EN EL SIGUIENTE LATIDO LA COMUNICACION SE RECUPERA SOLA");
+        }
     }
 
     //DECIMALES SIEMPRE CON PUNTO (CENTRAL LOS LEE CON Double.parseDouble): CON EL FORMATO POR DEFECTO, UN WINDOWS EN ESPAÑOL PONDRIA COMA
@@ -99,14 +148,14 @@ public class WM_WS_E{
         if(motivo != null){
             System.out.println("RIEGO RECHAZADO POR: " + motivo);
             //RECHAZADO#ID_ESTACION#ID_PETICION#MOTIVO
-            productor.enviar("telemetria-ws", id_estacion, "RECHAZADO#" + id_estacion + "#" + id_peticion + "#" + motivo);
+            enviarCentral("RECHAZADO#" + id_estacion + "#" + id_peticion + "#" + motivo);
             return;
         }
 
         riego_actual = new Riego(id_peticion, id_operario, duracion);
         System.out.println("VALVULA ABIERTA: RIEGO DE " + duracion + " SEGUNDOS PARA " + id_operario);
         //INICIADO#ID_ESTACION#ID_PETICION
-        productor.enviar("telemetria-ws", id_estacion, "INICIADO#" + id_estacion + "#" + id_peticion);
+        enviarCentral("INICIADO#" + id_estacion + "#" + id_peticion);
         guardarFichero(riego_actual);
 
         Thread hilo_riego = new Hilo_Riego(riego_actual);
@@ -129,7 +178,7 @@ public class WM_WS_E{
                            + numero(riego.caudal) + " L/MIN, " + numero(riego.volumen) + " LITROS");
 
         //DATOS#ID_ESTACION#ID_PETICION#ID_OPERARIO#CAUDAL#VOLUMEN
-        productor.enviar("telemetria-ws", id_estacion, "DATOS#" + id_estacion + "#" + riego.idPeticion + "#" + riego.idOperario
+        enviarCentral("DATOS#" + id_estacion + "#" + riego.idPeticion + "#" + riego.idOperario
                                                        + "#" + numero(riego.caudal) + "#" + numero(riego.volumen));
         guardarFichero(riego);
 
@@ -152,7 +201,7 @@ public class WM_WS_E{
         System.out.println("VALVULA CERRADA (" + motivo + "): " + numero(riego.volumen) + " LITROS EN " + riego.segundosRegados + " SEGUNDOS");
 
         //FIN#ID_ESTACION#ID_PETICION#ID_OPERARIO#VOLUMEN#DURACION#MOTIVO
-        if(productor.enviar("telemetria-ws", id_estacion, "FIN#" + id_estacion + "#" + riego.idPeticion + "#" + riego.idOperario
+        if(enviarCentral("FIN#" + id_estacion + "#" + riego.idPeticion + "#" + riego.idOperario
                                                           + "#" + numero(riego.volumen) + "#" + riego.segundosRegados + "#" + motivo)){
             borrarFichero();
         }else{
@@ -301,7 +350,7 @@ public class WM_WS_E{
 
         System.out.println("QUEDO UN RIEGO A MEDIAS: " + split[3] + " LITROS EN " + split[2] + " SEGUNDOS PARA " + split[1] + ". SE ENVIA SU FIN");
         //FIN#ID_ESTACION#ID_PETICION#ID_OPERARIO#VOLUMEN#DURACION#CAIDA
-        if(productor.enviar("telemetria-ws", id_estacion, "FIN#" + id_estacion + "#" + split[0] + "#" + split[1] + "#" + split[3] + "#" + split[2] + "#CAIDA")){
+        if(enviarCentral("FIN#" + id_estacion + "#" + split[0] + "#" + split[1] + "#" + split[3] + "#" + split[2] + "#CAIDA")){
             borrarFichero();
         }else{
             System.out.println("NO SE HA PODIDO ENVIAR EL FIN: SE INTENTARA EN EL PROXIMO ARRANQUE");
@@ -316,7 +365,18 @@ public class WM_WS_E{
         try{
             while(true){
                 System.out.println();
-                System.out.println("----- ESTACION " + id_estacion + ": " + estado() + (clave != null ? " [CON CLAVE AES]" : " [SIN CLAVE AES]") + " -----");
+                String texto_clave;
+                if(clave == null){
+                    texto_clave = " [SIN CLAVE AES]";
+                }else if(clave_simulada != null){
+                    texto_clave = " [CLAVE CAMBIADA (SIMULADA)]";
+                }else{
+                    texto_clave = " [CON CLAVE AES]";
+                }
+                if(error_cifrado){
+                    texto_clave = texto_clave + " [MENSAJES CON WM_CENTRAL NO COMPRENSIBLES]";
+                }
+                System.out.println("----- ESTACION " + id_estacion + ": " + estado() + texto_clave + " -----");
                 if(averia){
                     System.out.println("1. REPARAR LA AVERIA");
                 }else{
@@ -325,6 +385,11 @@ public class WM_WS_E{
                 System.out.println("2. PEDIR UN RIEGO MANUAL");
                 System.out.println("3. PARAR EL RIEGO");
                 System.out.println("4. VER EL ESTADO");
+                if(clave_simulada == null){
+                    System.out.println("5. SIMULAR UNA CLAVE CAMBIADA");
+                }else{
+                    System.out.println("5. RESTAURAR LA CLAVE BUENA");
+                }
                 System.out.println("OPCION: ");
 
                 opcion = buffer.readLine();
@@ -351,6 +416,10 @@ public class WM_WS_E{
 
                     case "4":
                         //EL ESTADO YA SE MUESTRA AL VOLVER AL MENU
+                    break;
+
+                    case "5":
+                        cambiarClaveSimulada();
                     break;
 
                     default:
@@ -390,8 +459,8 @@ public class WM_WS_E{
         }
 
         String id_peticion = UUID.randomUUID().toString();
-        //PETICION#ID_PETICION#WS#ID_ESTACION#DURACION
-        if(!productor.enviar("peticiones-riego", null, "PETICION#" + id_peticion + "#WS#" + id_estacion + "#" + duracion)){
+        //PETICION#ID_PETICION#WS#ID_ESTACION#DURACION, CIFRADA POR telemetria-ws (YA NO POR peticiones-riego, QUE VA EN CLARO)
+        if(!enviarCentral("PETICION#" + id_peticion + "#WS#" + id_estacion + "#" + duracion)){
             System.out.println("IMPOSIBLE CONECTAR CON WM_CENTRAL!! (NO SE HA PODIDO ENVIAR LA PETICION A KAFKA)");
             return;
         }
@@ -457,6 +526,21 @@ public class WM_WS_E{
         }
 
         //--------------------------------------------------------------------------------------------------------------------------------
+        //ESPERAR LA CLAVE AES: SIN ELLA NO SE PUEDE HABLAR CON CENTRAL (TODO LO DE KAFKA VA CIFRADO)
+        //LLEGA DEL MONITOR EN CUANTO ESTE SE AUTENTICA EN CENTRAL. MIENTRAS, SE RESPONDE KO A SALUD (KAFKA NO ESTA LISTO)
+        //ASI EL FIN DE UN RIEGO A MEDIAS SE ENVIA YA CIFRADO Y CENTRAL LO ENTIENDE
+        if(clave == null){
+            System.out.println("ESPERANDO LA CLAVE AES (LLEGA CUANDO EL MONITOR SE AUTENTICA EN CENTRAL)...");
+        }
+        try{
+            while(clave == null){
+                Thread.sleep(200);
+            }
+        }catch(InterruptedException e){
+            return;
+        }
+
+        //--------------------------------------------------------------------------------------------------------------------------------
         //CREAR UN PRODUCTOR DE KAFKA COMPARTIDO
         String servidor_kafka = args[0] + ":" + puerto_kafka;
         productor = new ProductorKafka(servidor_kafka);
@@ -464,6 +548,11 @@ public class WM_WS_E{
         //--------------------------------------------------------------------------------------------------------------------------------
         //REVISAR SI QUEDO UN RIEGO A MEDIAS (ANTES DE ACEPTAR ORDENES NUEVAS)
         recuperarRiego();
+
+        //--------------------------------------------------------------------------------------------------------------------------------
+        //LATIDO CIFRADO A CENTRAL CADA 2 SEGUNDOS: SI CENTRAL NO LO PUEDE DESCIFRAR, SABE QUE LAS CLAVES NO COINCIDEN
+        Thread latido = new Hilo_Latido();
+        latido.start();
 
         //--------------------------------------------------------------------------------------------------------------------------------
         //HILO CONSUMIDOR DE ORDENES (ordenes-ws)

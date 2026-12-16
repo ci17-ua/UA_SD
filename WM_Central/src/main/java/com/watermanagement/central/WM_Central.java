@@ -113,6 +113,9 @@ public class WM_Central{
         String servidor_kafka = args[1] + ":" + args[2];
         ProductorKafka productor = new ProductorKafka(servidor_kafka);
 
+        //CANAL CIFRADO CON LOS ENGINES (ordenes-ws): CADA ORDEN SE CIFRA CON LA CLAVE AES DE SU ESTACION
+        CanalWS.iniciar(productor, dbmg);
+
         //--------------------------------------------------------------------------------------------------------------------------------
         //HILO QUE ACEPTA CONEXIONES DE ESTACIONES
         Thread aceptador = new Hilo_Acept_Sock(puerto_monitor, dbmg, registro, productor, ssl);

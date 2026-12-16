@@ -88,7 +88,7 @@ public class Hilo_Registro extends Thread{
             //SI ESTABA REGANDO, SE PARA EL RIEGO (EL FIN DEL ENGINE LLEGARA Y EL OPERARIO RECIBIRA SU RESUMEN)
             Riego riego = e.getRiego();
             if(riego != null){
-                productor.enviar("ordenes-ws", e.idEstacion, "PARAR#" + e.idEstacion + "#BAJA");
+                CanalWS.enviar(e, "PARAR#" + e.idEstacion + "#BAJA");
                 System.out.println("ORDEN PARAR ENVIADA A " + e.idEstacion);
                 Hilo_Kafka_Central.avisar(productor, dbmg, "PASO", riego.idPeticion, riego.idOperario,
                                           "LA ESTACION " + e.idEstacion + " SE HA DADO DE BAJA: SE PARA EL RIEGO");

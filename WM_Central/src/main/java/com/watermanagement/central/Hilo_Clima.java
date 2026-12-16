@@ -85,7 +85,7 @@ public class Hilo_Clima extends Thread{
             System.out.println("ALERTA DE CLIMA EN " + e.idEstacion + " (" + motivo + " EN " + c.ciudad + "): LA ESTACION QUEDA FUERA DE SERVICIO");
             guardarEstado(e);
             Auditoria.registrar("WM_W", null, "ALERTA_CLIMA", Auditoria.AVISO, e.idEstacion + ": " + motivo + " EN " + c.ciudad);
-            enviarAlerta(productor, e);
+            enviarAlerta(e);
 
             //SI ESTA REGANDO, EL RIEGO TERMINA CON NORMALIDAD: SOLO SE AVISA AL OPERARIO
             Riego riego = e.getRiego();
@@ -104,7 +104,7 @@ public class Hilo_Clima extends Thread{
             Auditoria.registrar("WM_W", null, "FIN_ALERTA_CLIMA", Auditoria.INFO, e.idEstacion + ": " + e.getEstado());
 
             //FIN_ALERTA#ID_ESTACION (CLAVE: LA ESTACION, PARA QUE LLEGUE DETRAS DE SUS ORDENES ANTERIORES)
-            if(productor.enviar("ordenes-ws", e.idEstacion, "FIN_ALERTA#" + e.idEstacion)){
+            if(CanalWS.enviar(e, "FIN_ALERTA#" + e.idEstacion)){
                 System.out.println("ORDEN FIN_ALERTA ENVIADA A " + e.idEstacion);
             }
         }
@@ -112,12 +112,12 @@ public class Hilo_Clima extends Thread{
 
     //ALERTA_CLIMA#ID_ESTACION#MOTIVO AL ENGINE DE LA ESTACION
     //ES static PORQUE Hilo_Central TAMBIEN LA REENVIA CUANDO EL ENGINE VUELVE (UN ENGINE REINICIADO NO LEE LAS ORDENES ANTIGUAS)
-    public static void enviarAlerta(ProductorKafka productor, Estacion e){
+    public static void enviarAlerta(Estacion e){
         String motivo = e.getMotivoAlerta();
         if(motivo == null){
             motivo = "CLIMA_ADVERSO";
         }
-        if(productor.enviar("ordenes-ws", e.idEstacion, "ALERTA_CLIMA#" + e.idEstacion + "#" + motivo)){
+        if(CanalWS.enviar(e, "ALERTA_CLIMA#" + e.idEstacion + "#" + motivo)){
             System.out.println("ORDEN ALERTA_CLIMA ENVIADA A " + e.idEstacion + " (" + motivo + ")");
         }
     }

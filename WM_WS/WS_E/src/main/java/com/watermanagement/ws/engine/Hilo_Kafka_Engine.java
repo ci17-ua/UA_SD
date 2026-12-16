@@ -1,5 +1,6 @@
 package com.watermanagement.ws.engine;
 
+import java.security.GeneralSecurityException;
 import java.util.*;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -7,6 +8,8 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import com.watermanagement.ws.engine.kafka.ConsumidorKafka;
 
 //HILO QUE LEE DE KAFKA LAS ORDENES DE CENTRAL PARA ESTA ESTACION (ordenes-ws)
+//LAS ORDENES VAN CIFRADAS CON LA CLAVE AES DE LA ESTACION: SOLO SE DESCIFRAN LAS NUESTRAS (CLAVE DEL MENSAJE = NUESTRO ID)
+//SI NO SE PUEDEN DESCIFRAR (CLAVES DISTINTAS), SE AVISA: "MENSAJES CON WM_CENTRAL NO COMPRENSIBLES". SE RECUPERA SOLO
 //LO QUE HACE CADA ORDEN ESTA EN LOS METODOS synchronized DE WM_WS_E (LOS USAN TAMBIEN EL MENU Y EL HILO DEL MONITOR)
 public class Hilo_Kafka_Engine extends Thread{
 
@@ -41,10 +44,31 @@ public class Hilo_Kafka_Engine extends Thread{
 
         while(true){
             for(ConsumerRecord<String, String> mensaje : consumidor.recibir()){
-                cadena = mensaje.value();
+                //LA CLAVE DEL MENSAJE (EN CLARO) ES EL ID DE LA ESTACION: SOLO NOS INTERESAN LAS NUESTRAS
+                if(!id_estacion.equals(mensaje.key())){
+                    continue;
+                }
+
+                String clave = WM_WS_E.claveEnUso();
+                if(clave == null){
+                    continue;
+                }
+                try{
+                    cadena = Cifrado.descifrar(mensaje.value(), clave, id_estacion);
+                }catch(GeneralSecurityException e){
+                    if(!WM_WS_E.error_cifrado){
+                        WM_WS_E.error_cifrado = true;
+                        System.out.println("MENSAJES CON WM_CENTRAL NO COMPRENSIBLES (" + e.getMessage() + ")");
+                    }
+                    continue;
+                }
+                if(WM_WS_E.error_cifrado){
+                    WM_WS_E.error_cifrado = false;
+                    System.out.println("COMUNICACION CON WM_CENTRAL RESTABLECIDA: SUS MENSAJES VUELVEN A SER COMPRENSIBLES");
+                }
                 split = cadena.split("#");
 
-                //TODAS LAS ORDENES LLEVAN EL ID DE LA ESTACION EN EL SEGUNDO CAMPO: SOLO NOS INTERESAN LAS NUESTRAS
+                //EL ID DE DENTRO TIENE QUE SER EL NUESTRO
                 if(split.length < 2 || !split[1].equals(id_estacion)){
                     continue;
                 }
@@ -52,6 +76,10 @@ public class Hilo_Kafka_Engine extends Thread{
                 //UN MENSAJE MAL FORMADO NO PUEDE MATAR EL HILO
                 try{
                     switch(split[0]){
+                        case "LATIDO":
+                            //LATIDO#ID_ESTACION CADA 2 SEGUNDOS: SOLO SIRVE PARA COMPROBAR QUE NOS SEGUIMOS ENTENDIENDO (YA HECHO ARRIBA)
+                        break;
+
                         case "INICIAR":
                             //INICIAR#ID_ESTACION#ID_PETICION#ID_OPERARIO#DURACION
                             System.out.println("ORDEN DE CENTRAL: REGAR " + split[4] + " SEGUNDOS (PETICION DE " + split[3] + ")");
@@ -106,4 +134,4 @@ public class Hilo_Kafka_Engine extends Thread{
             }
         }
     }
-}
+}

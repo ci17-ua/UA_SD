@@ -5,6 +5,8 @@ import java.util.*;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 
+import java.security.GeneralSecurityException;
+
 import com.watermanagement.central.auditoria.Auditoria;
 import com.watermanagement.central.db.DatabaseManager;
 import com.watermanagement.central.kafka.ConsumidorKafka;
@@ -38,46 +40,114 @@ public class Hilo_Kafka_Central extends Thread{
         ip_operarios = new IpOperarios(servidor_kafka);
         System.out.println("SE HA CREADO EL HILO CONSUMIDOR DE KAFKA CORRECTAMENTE");
 
-        String cadena;
-        String[] split;
-
         while(true){
             for(ConsumerRecord<String, String> mensaje : consumidor.recibir()){
-                cadena = mensaje.value();
-                split = cadena.split("#");
-
-                //UN MENSAJE MAL FORMADO NO PUEDE MATAR EL HILO
-                try{
-                    switch(split[0]){
-                        case "PETICION":
-                            peticion(split, mensaje.timestamp());
-                        break;
-
-                        case "INICIADO":
-                            iniciado(split);
-                        break;
-
-                        case "RECHAZADO":
-                            rechazado(split);
-                        break;
-
-                        case "DATOS":
-                            datos(split);
-                        break;
-
-                        case "FIN":
-                            fin(split);
-                        break;
-
-                        default:
-                            System.out.println("MENSAJE DE KAFKA DESCONOCIDO: " + cadena);
-                    }
-                }catch(Exception e){
-                    System.err.println("ERROR AL PROCESAR EL MENSAJE DE KAFKA: " + cadena);
-                    System.err.println("Error: " + e.toString());
-                }
+                procesar(mensaje);
             }
         }
+    }
+
+    //--------------------------------------------------------------------------------------------------------------------------------
+    //UN MENSAJE DE KAFKA (peticiones-riego EN CLARO, telemetria-ws CIFRADO)
+    public void procesar(ConsumerRecord<String, String> mensaje){
+        String cadena;
+        String[] split;
+        Estacion e;
+
+        cadena = mensaje.value();
+
+        //peticiones-riego: LAS PETICIONES DE LOS FO Y DEL MENU DE CENTRAL, EN CLARO (EL FO NO CIFRA)
+        if(mensaje.topic().equals("peticiones-riego")){
+            split = cadena.split("#");
+            try{
+                if(split[0].equals("PETICION")){
+                    peticion(split, mensaje.timestamp());
+                }else{
+                    System.out.println("MENSAJE DE KAFKA DESCONOCIDO: " + cadena);
+                }
+            }catch(Exception ex){
+                System.err.println("ERROR AL PROCESAR LA PETICION: " + cadena);
+                System.err.println("Error: " + ex.toString());
+            }
+            return;
+        }
+
+        //telemetria-ws: CIFRADO CON LA CLAVE DE LA ESTACION. LA CLAVE DEL MENSAJE (EN CLARO) DICE DE QUE ESTACION ES
+        e = (mensaje.key() == null) ? null : registro.get(mensaje.key());
+        if(e == null){
+            System.out.println("MENSAJE DE UNA ESTACION DESCONOCIDA IGNORADO (" + mensaje.key() + ")");
+            return;
+        }
+        try{
+            cadena = CanalWS.descifrar(e, mensaje.value());
+        }catch(GeneralSecurityException ex){
+            errorCifrado(e, true, ex.getMessage());
+            return;
+        }
+        errorCifrado(e, false, null);
+        split = cadena.split("#");
+
+        //EL ID DE DENTRO TIENE QUE SER EL DE LA ESTACION CUYA CLAVE LO HA DESCIFRADO
+        String id_dentro = split[0].equals("PETICION") ? (split.length > 3 ? split[3] : "") : (split.length > 1 ? split[1] : "");
+        if(!id_dentro.equals(e.idEstacion)){
+            System.out.println("MENSAJE DE " + e.idEstacion + " CON OTRO ID DENTRO IGNORADO: " + split[0]);
+            return;
+        }
+
+        //UN MENSAJE MAL FORMADO NO PUEDE MATAR EL HILO
+        try{
+            switch(split[0]){
+                case "LATIDO":
+                    //LATIDO#ID_ESTACION CADA 2 SEGUNDOS: SOLO SIRVE PARA COMPROBAR QUE NOS SEGUIMOS ENTENDIENDO (YA HECHO ARRIBA)
+                break;
+
+                case "PETICION":
+                    //RIEGO MANUAL DESDE EL MENU DEL ENGINE: PETICION#ID_PETICION#WS#ID_ESTACION#DURACION
+                    //(telemetria-ws TIENE LA HORA DE KAFKA, COMO peticiones-riego: VER docker-compose.yml)
+                    peticion(split, mensaje.timestamp());
+                break;
+
+                case "INICIADO":
+                    iniciado(split);
+                break;
+
+                case "RECHAZADO":
+                    rechazado(split);
+                break;
+
+                case "DATOS":
+                    datos(split);
+                break;
+
+                case "FIN":
+                    fin(split);
+                break;
+
+                default:
+                    System.out.println("MENSAJE DE KAFKA DESCONOCIDO: " + cadena);
+            }
+        }catch(Exception ex){
+            System.err.println("ERROR AL PROCESAR EL MENSAJE DE KAFKA: " + cadena);
+            System.err.println("Error: " + ex.toString());
+        }
+    }
+
+    //--------------------------------------------------------------------------------------------------------------------------------
+    //ERROR DE CIFRADO: UN MENSAJE DE LA ESTACION NO SE HA PODIDO DESCIFRAR (CLAVE CAMBIADA EN UN EXTREMO, MENSAJE MANIPULADO...)
+    //SOLO SE AVISA, SE GUARDA EN LA BD (error_cifrado, QUE ENSEÑA EL FRONT) Y SE AUDITA CUANDO CAMBIA, NO CON CADA MENSAJE
+    //SE RECUPERA SOLO: EN CUANTO LLEGA UN MENSAJE QUE SI SE ENTIENDE (EL LATIDO DEL ENGINE, CADA 2 SEGUNDOS)
+    public void errorCifrado(Estacion e, boolean error, String detalle){
+        if(!e.cambiarErrorCifrado(error)){
+            return;
+        }
+        if(error){
+            System.out.println("IMPOSIBLE CONECTAR CON " + e.idEstacion + ". MENSAJES NO COMPRENSIBLES (" + detalle + ")");
+            Auditoria.registrar(e.idEstacion, e.getIp(), "ERROR_CIFRADO", Auditoria.ERROR, "MENSAJES NO COMPRENSIBLES: " + detalle);
+        }else{
+            System.out.println("COMUNICACION CON " + e.idEstacion + " RESTABLECIDA: SUS MENSAJES VUELVEN A SER COMPRENSIBLES");
+            Auditoria.registrar(e.idEstacion, e.getIp(), "CIFRADO_RESTABLECIDO", Auditoria.INFO, null);
+        }
+        guardarEstado(e);
     }
 
     //--------------------------------------------------------------------------------------------------------------------------------
@@ -154,7 +224,7 @@ public class Hilo_Kafka_Central extends Thread{
         avisar(productor, dbmg, "PASO", id_peticion, id_operario, "ESTACION " + id_estacion + " DISPONIBLE: SOLICITANDO AUTORIZACION A LA ESTACION");
 
         //INICIAR#ID_ESTACION#ID_PETICION#ID_OPERARIO#DURACION (CLAVE: LA ESTACION, PARA QUE SUS ORDENES LLEGUEN EN ORDEN)
-        if(!productor.enviar("ordenes-ws", id_estacion, "INICIAR#" + id_estacion + "#" + id_peticion + "#" + id_operario + "#" + duracion)){
+        if(!CanalWS.enviar(e, "INICIAR#" + id_estacion + "#" + id_peticion + "#" + id_operario + "#" + duracion)){
             e.terminarRiego(id_peticion);
             borrarRiego(e.idEstacion, id_peticion);
             avisar(productor, dbmg, "DENEGADO", id_peticion, id_operario, "ERROR_KAFKA");
@@ -378,4 +448,4 @@ public class Hilo_Kafka_Central extends Thread{
         }
         return id_peticion;
     }
-}
+}

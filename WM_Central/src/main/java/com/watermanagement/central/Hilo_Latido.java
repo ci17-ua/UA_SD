@@ -10,6 +10,7 @@ import com.watermanagement.central.kafka.ProductorKafka;
 //  - PUBLICA EN estado-estaciones UN LATIDO, PARA QUE LOS FO SEPAN QUE CENTRAL SIGUE VIVA (AUNQUE NO HAYA NINGUNA ESTACION),
 //    Y UN ESTADO#ID_ESTACION#UBICACION#ESTADO POR ESTACION, PARA LA LISTA DE ESTACIONES DE LOS FO
 //  - GUARDA EL LATIDO EN LA TABLA sistema (central_latido), PARA QUE API_Central SEPA QUE CENTRAL SIGUE VIVA
+//  - ENVIA LATIDO#ID CIFRADO A CADA ENGINE CONECTADO (ordenes-ws), PARA QUE DETECTE ENSEGUIDA UNA CLAVE QUE NO COINCIDE
 //Y CADA MEDIO SEGUNDO DENIEGA LOS RIEGOS RESERVADOS QUE LLEVAN MAS DE 5 SEGUNDOS SIN INICIADO (ENGINE CAIDO O LENTO)
 public class Hilo_Latido extends Thread{
 
@@ -58,6 +59,12 @@ public class Hilo_Latido extends Thread{
                     productor.enviar("estado-estaciones", null, "LATIDO");
                     for(Estacion e : registro.values()){
                         productor.enviar("estado-estaciones", null, "ESTADO#" + e.idEstacion + "#" + e.ubicacion + "#" + e.getEstado());
+
+                        //LATIDO CIFRADO A CADA ENGINE CONECTADO: SI EL ENGINE NO LO PUEDE DESCIFRAR, SABE QUE LAS CLAVES NO COINCIDEN
+                        //(Y AL VOLVER A COINCIDIR, LO SABE EN EL SIGUIENTE LATIDO, SIN ESPERAR A QUE HAYA UNA ORDEN)
+                        if(e.getEstado() != EstadoWS.DESCONECTADA && e.clave != null){
+                            CanalWS.enviar(e, "LATIDO#" + e.idEstacion);
+                        }
                     }
 
                     //LATIDO EN LA BD: SI LA BD FALLA, EL LATIDO DE KAFKA SIGUE SALIENDO
@@ -78,4 +85,4 @@ public class Hilo_Latido extends Thread{
             }
         }
     }
-}
+}

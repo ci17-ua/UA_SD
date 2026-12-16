@@ -197,6 +197,15 @@ public class Estacion{
         return true;
     }
 
+    //ERROR DE CIFRADO (CAPA 7): TRUE SI HA CAMBIADO (PARA AVISAR SOLO UNA VEZ)
+    public synchronized boolean cambiarErrorCifrado(boolean error){
+        if(errorCifrado == error){
+            return false;
+        }
+        errorCifrado = error;
+        return true;
+    }
+
     public synchronized boolean tieneAlertaClima(){
         return alertaClima;
     }
@@ -213,6 +222,10 @@ public class Estacion{
     //NULL: RESERVADA
     //TEXTO: EL MOTIVO POR EL QUE NO SE PUEDE REGAR (VA EN EL DENEGADO)
     public synchronized String reservar(Riego riego){
+        //CON LOS MENSAJES NO COMPRENSIBLES, LA ORDEN DE RIEGO NO LE LLEGARIA (O NO LA ENTENDERIA)
+        if(errorCifrado && estado != EstadoWS.DESCONECTADA){
+            return "MENSAJES_NO_COMPRENSIBLES";
+        }
         switch(estado){
             case DESCONECTADA:
                 return "ESTACION_DESCONECTADA";
