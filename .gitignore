@@ -25,3 +25,7 @@ WM_W/config/*.tmp
 
 # Dependencias de Node (Front)
 node_modules/
+
+
+secretos.env
+certificados/*.p12

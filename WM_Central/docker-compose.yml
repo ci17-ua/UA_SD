@@ -106,6 +106,20 @@ services:
     volumes:
       - central-datos:/data         # WM_DB_PATH=/data/watermanagement.db (lo fija su Dockerfile)
 
+
+  registry:
+    build: ../WM_Registry
+    image: wm-registry
+    container_name: registry
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    env_file:
+      - secretos.env
+    volumes:
+      - central-datos:/data
+      - ../certificados/servidor.p12:/certificados/servidor.p12:ro
+
   # ---------- FRONT ----------
   # Panel web publico. Solo habla con API_Central, por la red interna del compose
   front:

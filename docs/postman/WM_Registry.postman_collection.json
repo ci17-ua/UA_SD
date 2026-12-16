@@ -1,0 +1,416 @@
+{
+  "info": {
+    "name": "WM_Registry",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Alta, token, consulta y baja de estaciones en WM_Registry por HTTPS (puerto 8443).\n\nEl certificado es autofirmado: en Postman, Settings > Certificates > CA certificates, activar y elegir certificados/servidor.crt (o, solo para probar, desactivar Settings > General > SSL certificate verification).\n\nEjecutar en orden: el alta guarda el secreto y el token en las variables de la coleccion, y las demas peticiones los usan. Para probar contra AWS, cambiar registry_url a https://<IP_elastica>:8443."
+  },
+  "variable": [
+    {
+      "key": "registry_url",
+      "value": "https://localhost:8443"
+    },
+    {
+      "key": "id_estacion",
+      "value": "WS-01"
+    },
+    {
+      "key": "ubicacion",
+      "value": "Parque Norte"
+    },
+    {
+      "key": "secreto",
+      "value": ""
+    },
+    {
+      "key": "token",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Alta",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{registry_url}}/api/estaciones",
+          "host": [
+            "{{registry_url}}"
+          ],
+          "path": [
+            "api",
+            "estaciones"
+          ]
+        },
+        "description": "Da de alta la estacion. Devuelve el secreto (solo esta vez) y un primer token, que se guardan en las variables de la coleccion.",
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"{{id_estacion}}\",\n  \"ubicacion\": \"{{ubicacion}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Responde 201\", () => pm.response.to.have.status(201));",
+              "const r = pm.response.json();",
+              "pm.collectionVariables.set(\"secreto\", r.secreto);",
+              "pm.collectionVariables.set(\"token\", r.token);",
+              "pm.test(\"Trae secreto, token y caducidad\", () => pm.expect(r).to.have.all.keys(\"id\", \"secreto\", \"token\", \"caduca\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Alta repetida (409)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{registry_url}}/api/estaciones",
+          "host": [
+            "{{registry_url}}"
+          ],
+          "path": [
+            "api",
+            "estaciones"
+          ]
+        },
+        "description": "La misma estacion otra vez: ya registrada.",
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"{{id_estacion}}\",\n  \"ubicacion\": \"{{ubicacion}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Responde 409\", () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Alta sin ubicacion (400)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{registry_url}}/api/estaciones",
+          "host": [
+            "{{registry_url}}"
+          ],
+          "path": [
+            "api",
+            "estaciones"
+          ]
+        },
+        "description": "Faltan datos.",
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"WS-99\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Responde 400\", () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Token nuevo",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{registry_url}}/api/estaciones/{{id_estacion}}/token",
+          "host": [
+            "{{registry_url}}"
+          ],
+          "path": [
+            "api",
+            "estaciones",
+            "{{id_estacion}}",
+            "token"
+          ]
+        },
+        "description": "Pide un token nuevo con el secreto (cabecera Authorization: Bearer). El anterior deja de valer.",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{secreto}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set(\"token\", pm.response.json().token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Token con secreto incorrecto (401)",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{registry_url}}/api/estaciones/{{id_estacion}}/token",
+          "host": [
+            "{{registry_url}}"
+          ],
+          "path": [
+            "api",
+            "estaciones",
+            "{{id_estacion}}",
+            "token"
+          ]
+        },
+        "description": "Credenciales incorrectas: queda en la auditoria como CREDENCIALES_KO.",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "secreto-incorrecto",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Responde 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Consulta",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{registry_url}}/api/estaciones/{{id_estacion}}",
+          "host": [
+            "{{registry_url}}"
+          ],
+          "path": [
+            "api",
+            "estaciones",
+            "{{id_estacion}}"
+          ]
+        },
+        "description": "Ubicacion, fecha de alta y hasta cuando vale el token (nunca el token).",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{secreto}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Consulta de una estacion que no existe (404)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{registry_url}}/api/estaciones/WS-NO-EXISTE",
+          "host": [
+            "{{registry_url}}"
+          ],
+          "path": [
+            "api",
+            "estaciones",
+            "WS-NO-EXISTE"
+          ]
+        },
+        "description": "No registrada.",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{secreto}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Responde 404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Baja",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{registry_url}}/api/estaciones/{{id_estacion}}",
+          "host": [
+            "{{registry_url}}"
+          ],
+          "path": [
+            "api",
+            "estaciones",
+            "{{id_estacion}}"
+          ]
+        },
+        "description": "Borra la estacion y todo lo suyo (credenciales, clave, riego y clima). Central la desconecta.",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{secreto}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Responde 204\", () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Consulta tras la baja (404)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{registry_url}}/api/estaciones/{{id_estacion}}",
+          "host": [
+            "{{registry_url}}"
+          ],
+          "path": [
+            "api",
+            "estaciones",
+            "{{id_estacion}}"
+          ]
+        },
+        "description": "Ya no esta registrada.",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{secreto}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Responde 404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
