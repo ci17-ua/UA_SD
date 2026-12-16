@@ -26,6 +26,7 @@ public class Estacion{
     public String ip;              //IP DESDE LA QUE SE AUTENTICO SU MONITOR POR ULTIMA VEZ (NULL SI NUNCA)
     public Riego riegoActual;
     public double litrosTotales;   //AGUA SUMINISTRADA EN LOS RIEGOS TERMINADOS (SE GUARDA EN LA BD: SOBREVIVE A LOS REINICIOS)
+    public volatile boolean dadaDeBaja;   //LA HA DADO DE BAJA WM_Registry: SU Hilo_Central CORTA LA CONEXION EN EL SIGUIENTE VIDA
 
     //ESTACION SIN INDICADORES Y DESCONECTADA: LA DE UN ALTA NUEVA. AL CARGARLAS DE LA BD, DatabaseManager RELLENA LO DEMAS
     public Estacion(String idEstacion, String ubicacion){
@@ -40,6 +41,7 @@ public class Estacion{
         this.ip = null;
         this.riegoActual = null;
         this.litrosTotales = 0;
+        this.dadaDeBaja = false;
     }
 
     //TRUE SI ALGUN MOTIVO LA DEJA FUERA DE SERVICIO (BLOQUEO, CLIMA O CLAVES REVOCADAS)

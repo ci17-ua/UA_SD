@@ -8,7 +8,7 @@ import com.watermanagement.central.*;
 //LO QUE CENTRAL LEE Y ESCRIBE EN LA BASE DE DATOS COMPARTIDA (TABLAS EXPLICADAS EN docs/DB.md)
 //LAS TABLAS LAS CREA EsquemaBD, LA MISMA CLASE QUE USAN WM_Registry Y API_Central
 //CENTRAL ESCRIBE: EL ESTADO DE LAS ESTACIONES, LOS RIEGOS EN CURSO, LOS OPERARIOS Y SUS CLAVES DE LA TABLA sistema
-//Y LEE LAS ALERTAS DE CLIMA DE LA TABLA clima
+//Y LEE LAS ALERTAS DE CLIMA (TABLA clima), LAS ALTAS Y BAJAS (TABLA estaciones) Y LOS TOKENS (TABLA credenciales)
 //(LA AUDITORIA LA ESCRIBE LA CLASE Auditoria)
 //CADA METODO ABRE SU PROPIA CONEXION Y LA CIERRA AL TERMINAR (try-with-resources): ASI LA PUEDEN USAR VARIOS HILOS A LA VEZ
 //LOS VALORES SIEMPRE VAN EN UN PreparedStatement, NUNCA PEGADOS AL TEXTO DE LA CONSULTA
@@ -80,17 +80,56 @@ public class DatabaseManager{
     }
 
     //------------------------------------------------------------------------------------------------------------------------------------
-    //TABLA estaciones
+    //TABLA estaciones. LAS ALTAS Y LAS BAJAS LAS HACE WM_Registry: CENTRAL SOLO LAS LEE
 
-    //ALTA DE UNA ESTACION NUEVA (EMPIEZA DESCONECTADA: PASA A DISPONIBLE AL AUTENTICARSE)
-    //HASTA LA CAPA 5 LA HACE CENTRAL CON EL ALTA DEL SOCKET; DESPUES, WM_Registry
-    public void insertarEstacion(Estacion estacion) throws SQLException{
-        String consulta = "INSERT INTO estaciones (id, ubicacion) VALUES (?, ?)";
+    //UNA ESTACION DADA DE ALTA EN EL REGISTRY DESPUES DE ARRANCAR CENTRAL, CON SUS INDICADORES (NULL SI NO ESTA REGISTRADA)
+    public Estacion cargarEstacion(String id) throws SQLException{
+        String consulta = "SELECT id, ubicacion, bloqueada, alerta_clima, claves_revocadas, ip, litros_totales FROM estaciones WHERE id = ?";
         try(Connection conn = conectar();
             PreparedStatement ps = conn.prepareStatement(consulta)){
-            ps.setString(1, estacion.idEstacion);
-            ps.setString(2, estacion.ubicacion);
-            ps.executeUpdate();
+            ps.setString(1, id);
+            try(ResultSet rs = ps.executeQuery()){
+                if(!rs.next()){
+                    return null;
+                }
+                Estacion e = new Estacion(rs.getString("id"), rs.getString("ubicacion"));
+                e.bloqueada = rs.getInt("bloqueada") == 1;
+                e.alertaClima = rs.getInt("alerta_clima") == 1;
+                e.clavesRevocadas = rs.getInt("claves_revocadas") == 1;
+                e.ip = rs.getString("ip");
+                e.litrosTotales = rs.getDouble("litros_totales");
+                return e;
+            }
+        }
+    }
+
+    //LOS ID DE TODAS LAS ESTACIONES REGISTRADAS (PARA QUE Hilo_Registro DETECTE ALTAS Y BAJAS)
+    public Set<String> idsEstaciones() throws SQLException{
+        Set<String> ids = new HashSet<>();
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement("SELECT id FROM estaciones");
+            ResultSet rs = ps.executeQuery()){
+            while(rs.next()){
+                ids.add(rs.getString(1));
+            }
+        }
+        return ids;
+    }
+
+    //------------------------------------------------------------------------------------------------------------------------------------
+    //TABLA credenciales (LA ESCRIBE WM_Registry): {SHA-256 DEL TOKEN, CADUCIDAD DEL TOKEN}
+    //NULL SI LA ESTACION NO ESTA REGISTRADA O NO TIENE CREDENCIALES
+    public String[] credenciales(String id) throws SQLException{
+        String consulta = "SELECT c.token_hash, c.token_caduca FROM credenciales c JOIN estaciones e ON e.id = c.id_estacion WHERE c.id_estacion = ?";
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement(consulta)){
+            ps.setString(1, id);
+            try(ResultSet rs = ps.executeQuery()){
+                if(!rs.next()){
+                    return null;
+                }
+                return new String[]{rs.getString(1), rs.getString(2)};
+            }
         }
     }
 

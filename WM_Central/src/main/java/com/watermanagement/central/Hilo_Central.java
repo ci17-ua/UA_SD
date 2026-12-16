@@ -7,9 +7,14 @@ import java.util.*;
 import com.watermanagement.central.auditoria.Auditoria;
 import com.watermanagement.central.db.DatabaseManager;
 import com.watermanagement.central.kafka.ProductorKafka;
+import com.watermanagement.central.seguridad.Tokens;
 
 import java.io.*;
 
+//HILO QUE ATIENDE A UN MONITOR (UNO POR CONEXION)
+//  - AUTENTICAR#ID#TOKEN: EL TOKEN LO HA DADO WM_Registry Y CENTRAL LO COMPRUEBA EN LA BD (TABLA credenciales)
+//  - DESPUES, UN VIDA CADA SEGUNDO HASTA QUE EL MONITOR SE VA, SE CAE O LA ESTACION SE DA DE BAJA
+//EL ALTA YA NO VA POR AQUI: SE HACE EN WM_Registry POR HTTPS
 public class Hilo_Central extends Thread{
 
     public Socket socket_cliente;
@@ -44,7 +49,7 @@ public class Hilo_Central extends Thread{
 
         try{
             //SI EN 3 SEGUNDOS NO LLEGA NINGUN MENSAJE, leeSocket LANZA SocketTimeoutException
-            //VALE PARA EL ALTA, LA AUTENTICACION Y LOS MENSAJES DE VIDA
+            //VALE PARA LA AUTENTICACION Y LOS MENSAJES DE VIDA
             socket_cliente.setSoTimeout(3000);
 
             //EL MONITOR ABRE LA COMUNICACION CON ENQ Y CENTRAL LE CONTESTA ACK
@@ -53,31 +58,13 @@ public class Hilo_Central extends Thread{
             cadena = leeSocket(socket_cliente);
             split = cadena.split("#");
 
-            switch(split[0]){
-                case "ALTA":
-                    //ALTA Y DESPUES AUTENTICACION
-                    if(!alta(split)){
-                        break;
-                    }
-                    cadena = leeSocket(socket_cliente);
-                    split = cadena.split("#");
-                    if(!split[0].equals("AUTENTICAR")){
-                        System.out.println("MENSAJE INVALIDO DESPUES DEL ALTA: " + cadena);
-                        Auditoria.registrar("DESCONOCIDO", ip, "AUTENTICACION_KO", Auditoria.AVISO, "MENSAJE_INVALIDO: " + cadena);
-                        escribeSocket(socket_cliente, "KO#MENSAJE_INVALIDO");
-                        break;
-                    }
-                    autenticar(split);
-                break;
-
-                case "AUTENTICAR":
-                    autenticar(split);
-                break;
-
-                default:
-                    System.out.println("MENSAJE INVALIDO: " + cadena);
-                    Auditoria.registrar("DESCONOCIDO", ip, "AUTENTICACION_KO", Auditoria.AVISO, "MENSAJE_INVALIDO: " + cadena);
-                    escribeSocket(socket_cliente, "KO#MENSAJE_INVALIDO");
+            //EL PRIMER MENSAJE TIENE QUE SER AUTENTICAR (UN ALTA DE LA RELEASE 1 CAE AQUI COMO MENSAJE INVALIDO)
+            if(split[0].equals("AUTENTICAR")){
+                autenticar(split);
+            }else{
+                System.out.println("MENSAJE INVALIDO (EL ALTA SE HACE EN WM_Registry): " + cadena);
+                Auditoria.registrar("DESCONOCIDO", ip, "AUTENTICACION_KO", Auditoria.AVISO, "MENSAJE_INVALIDO: " + split[0]);
+                escribeSocket(socket_cliente, "KO#MENSAJE_INVALIDO");
             }
 
             //SI SE HA AUTENTICADO, SE QUEDA ATENDIENDO SUS MENSAJES DE VIDA
@@ -114,64 +101,66 @@ public class Hilo_Central extends Thread{
     }
 
     //--------------------------------------------------------------------------------------------------------------------------------
-    //ALTA#ID#UBICACION
-    //DEVUELVE FALSE SI HAY QUE CORTAR LA CONEXION. YA REGISTRADA NO ES UN ERROR: EL MONITOR SIGUE CON AUTENTICAR
-    public boolean alta(String[] split) throws IOException{
-        //MENSAJE MAL FORMADO
-        if(split.length != 3){
-            Auditoria.registrar("DESCONOCIDO", ip, "ALTA_KO", Auditoria.AVISO, "MENSAJE_INVALIDO");
-            escribeSocket(socket_cliente, "KO#MENSAJE_INVALIDO");
-            return false;
-        }
-
-        //HASTA LA CAPA 5 EL ALTA LA HACE CENTRAL; DESPUES, WM_Registry
-        Estacion e = new Estacion(split[1], split[2]);
-
-        //YA REGISTRADA
-        //putIfAbsent COMPRUEBA Y AÑADE A LA VEZ: DEVUELVE NULL SI LA HA AÑADIDO O LA ESTACION QUE YA ESTABA
-        if(registro.putIfAbsent(split[1], e) != null){
-            System.out.println("LA ESTACION " + split[1] + " YA ESTABA REGISTRADA");
-            escribeSocket(socket_cliente, "KO#YA_REGISTRADA");
-            return true;
-        }
-
-        //REGISTRO NUEVO
-        try{
-            dbmg.insertarEstacion(e);
-        }catch(SQLException ex){
-            //SE DESHACE PARA QUE LA MEMORIA Y LA BBDD DIGAN LO MISMO
-            registro.remove(split[1], e);
-            System.err.println("NO SE HA PODIDO INSERTAR LA ESTACION EN LA BBDD!!");
-            System.err.println("Error: " + ex.toString());
-            Auditoria.registrar(split[1], ip, "ALTA_KO", Auditoria.ERROR, "ERROR_BD: " + ex.getMessage());
-            escribeSocket(socket_cliente, "KO#ERROR_BD");
-            return false;
-        }
-
-        System.out.println("SE HA REGISTRADO CORRECTAMENTE LA ESTACION " + split[1] + " EN " + split[2]);
-        Auditoria.registrar(split[1], ip, "ALTA", Auditoria.INFO, split[2]);
-        escribeSocket(socket_cliente, "OK");
-        return true;
-    }
-
-    //--------------------------------------------------------------------------------------------------------------------------------
-    //AUTENTICAR#ID
+    //AUTENTICAR#ID#TOKEN
+    //RESPUESTAS: OK, KO#NO_REGISTRADA, KO#TOKEN_INVALIDO, KO#TOKEN_CADUCADO, KO#YA_CONECTADA, KO#ERROR_BD O KO#MENSAJE_INVALIDO
+    //CON TOKEN_CADUCADO O TOKEN_INVALIDO EL MONITOR PIDE OTRO AL REGISTRY CON SU SECRETO Y LO VUELVE A INTENTAR
     //SI VA BIEN, LA ESTACION QUEDA GUARDADA EN this.estacion
     public void autenticar(String[] split) throws IOException{
         //MENSAJE MAL FORMADO
-        if(split.length != 2){
+        if(split.length != 3){
             Auditoria.registrar("DESCONOCIDO", ip, "AUTENTICACION_KO", Auditoria.AVISO, "MENSAJE_INVALIDO");
             escribeSocket(socket_cliente, "KO#MENSAJE_INVALIDO");
             return;
         }
+        String id = split[1];
+        String token = split[2];
 
-        Estacion e = registro.get(split[1]);
+        //LAS CREDENCIALES Y, SI HACE FALTA, LA ESTACION SE LEEN DE LA BD
+        //(UNA ESTACION DADA DE ALTA EN EL REGISTRY HACE UN MOMENTO PUEDE NO ESTAR TODAVIA EN MEMORIA: SE CARGA AHORA)
+        String[] credenciales;
+        Estacion e;
+        try{
+            credenciales = dbmg.credenciales(id);
+            e = registro.get(id);
+            if(e == null && credenciales != null){
+                Estacion nueva = dbmg.cargarEstacion(id);
+                if(nueva != null){
+                    e = registro.putIfAbsent(id, nueva);
+                    if(e == null){
+                        e = nueva;
+                        System.out.println("NUEVA ESTACION DADA DE ALTA EN WM_REGISTRY: " + id + " (" + nueva.ubicacion + ")");
+                    }
+                }
+            }
+        }catch(SQLException ex){
+            System.err.println("NO SE PUEDEN COMPROBAR LAS CREDENCIALES DE " + id + " EN LA BBDD!!");
+            System.err.println("Error: " + ex.toString());
+            Auditoria.registrar(id, ip, "AUTENTICACION_KO", Auditoria.ERROR, "ERROR_BD");
+            escribeSocket(socket_cliente, "KO#ERROR_BD");
+            return;
+        }
 
-        //NO REGISTRADA
-        if(e == null){
-            System.out.println("LA ESTACION " + split[1] + " NO ESTA REGISTRADA");
-            Auditoria.registrar(split[1], ip, "AUTENTICACION_KO", Auditoria.AVISO, "NO_REGISTRADA");
+        //NO REGISTRADA (O DADA DE ALTA EN LA RELEASE 1, SIN CREDENCIALES)
+        if(e == null || credenciales == null){
+            System.out.println("LA ESTACION " + id + " NO ESTA REGISTRADA EN WM_REGISTRY");
+            Auditoria.registrar(id, ip, "AUTENTICACION_KO", Auditoria.AVISO, "NO_REGISTRADA");
             escribeSocket(socket_cliente, "KO#NO_REGISTRADA");
+            return;
+        }
+
+        //TOKEN QUE NO ES EL ULTIMO QUE DIO EL REGISTRY
+        if(!Tokens.coincide(token, credenciales[0])){
+            System.out.println("TOKEN INVALIDO DE " + id + " (" + ip + ")");
+            Auditoria.registrar(id, ip, "AUTENTICACION_KO", Auditoria.AVISO, "TOKEN_INVALIDO");
+            escribeSocket(socket_cliente, "KO#TOKEN_INVALIDO");
+            return;
+        }
+
+        //TOKEN CORRECTO PERO CADUCADO
+        if(Tokens.caducado(credenciales[1])){
+            System.out.println("TOKEN CADUCADO DE " + id + " (CADUCO " + credenciales[1] + ")");
+            Auditoria.registrar(id, ip, "AUTENTICACION_KO", Auditoria.AVISO, "TOKEN_CADUCADO");
+            escribeSocket(socket_cliente, "KO#TOKEN_CADUCADO");
             return;
         }
 
@@ -184,12 +173,12 @@ public class Hilo_Central extends Thread{
             return;
         }
 
-        //REGISTRADA Y DESCONECTADA: A PARTIR DE AQUI, SI LA CONEXION SE CORTA, EL finally LA DESCONECTA
+        //REGISTRADA, CON TOKEN VALIDO Y DESCONECTADA: A PARTIR DE AQUI, SI LA CONEXION SE CORTA, EL finally LA DESCONECTA
         estacion = e;
         guardarEstado();
 
-        System.out.println("AUTENTICACION CORRECTA DE " + split[1] + " DESDE " + ip + ": " + e.getEstado());
-        Auditoria.registrar(split[1], ip, "AUTENTICACION_OK", Auditoria.INFO, e.getEstado().name());
+        System.out.println("AUTENTICACION CORRECTA DE " + id + " DESDE " + ip + ": " + e.getEstado());
+        Auditoria.registrar(id, ip, "AUTENTICACION_OK", Auditoria.INFO, e.getEstado().name());
         escribeSocket(socket_cliente, "OK");
 
         //UN ENGINE REINICIADO NO RECUERDA QUE ESTABA BLOQUEADO NI QUE HABIA ALERTA DE CLIMA (NO LEE LAS ORDENES ANTIGUAS):
@@ -201,6 +190,7 @@ public class Hilo_Central extends Thread{
     //VIDA#ID#OK O VIDA#ID#KO, CADA SEGUNDO. CENTRAL RESPONDE OK A CADA UNO
     //SI PASAN 3 SEGUNDOS SIN MENSAJE (setSoTimeout DE run()), leeSocket LANZA SocketTimeoutException
     //Y EL finally DE run() DESCONECTA LA ESTACION
+    //SI LA ESTACION SE HA DADO DE BAJA EN EL REGISTRY, SE RESPONDE KO#NO_REGISTRADA Y SE CORTA LA CONEXION
     public void vida() throws IOException{
         String cadena;
         String[] split;
@@ -209,6 +199,12 @@ public class Hilo_Central extends Thread{
         while(true){
             cadena = leeSocket(socket_cliente);
             split = cadena.split("#");
+
+            if(estacion.dadaDeBaja){
+                System.out.println("LA ESTACION " + estacion.idEstacion + " SE HA DADO DE BAJA EN WM_REGISTRY: SE CORTA LA CONEXION");
+                escribeSocket(socket_cliente, "KO#NO_REGISTRADA");
+                return;
+            }
 
             //MENSAJE MAL FORMADO O CON EL ID DE OTRA ESTACION
             if(split.length != 3 || !split[0].equals("VIDA") || !split[1].equals(estacion.idEstacion)){

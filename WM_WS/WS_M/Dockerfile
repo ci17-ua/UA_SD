@@ -2,12 +2,11 @@
 # WM_WS_M (Monitor)
 # Se construye desde la raiz del repositorio:
 #   docker build -t wm-ws-monitor ./WM_WS/WS_M
-# Se lanza con el puerto del motor publicado (el Engine se conecta a el) y
-# con los argumentos de esa estacion:
-#   docker run --name <nombre> -p <puerto_PC>:5000 wm-ws-monitor 5000 <IP_central> <puerto_central> <ID_estacion> ["<ubicacion>"]
-# Ejemplo:
-#   docker run --name monitor-ws01 -p 5000:5000 wm-ws-monitor 5000 192.168.1.50 9090 WS-01 "Parque Norte"
-# No necesita -it (no tiene menu) ni volumen (no guarda nada).
+# Se lanza con el puerto del motor publicado (el Engine se conecta a el), la direccion de WM_Registry,
+# el certificado de la nube, un volumen para su secreto y los argumentos de esa estacion:
+#   docker run -it --name <nombre> -p <puerto_PC>:5000 -e WM_REGISTRY_URL=https://<IP>:8443 -v <ruta>/servidor.crt:/certificados/servidor.crt:ro -v <volumen>:/data wm-ws-monitor 5000 <IP_central> <puerto_central> <ID_estacion> ["<ubicacion>"]
+# Con ubicacion: alta en WM_Registry y conexion con Central automaticas. Sin ubicacion: alta desde el menu.
+# -it solo hace falta para usar el menu (docker attach).
 # =========================================================
 
 # ---------- FASE 1: compilar con Maven ----------
@@ -33,6 +32,12 @@ FROM eclipse-temurin:25-jre
 WORKDIR /app
 
 COPY --from=builder /build/target/WS_M-1.0-SNAPSHOT.jar WS_M.jar
+
+# El certificado de la nube (el unico en el que confia) se monta al lanzar el contenedor,
+# y el secreto de la estacion (secreto-<ID>.txt) se guarda en el volumen /data: sobrevive al recrear el contenedor
+ENV WM_CERTIFICADO=/certificados/servidor.crt
+ENV WM_SECRETOS_DIR=/data
+VOLUME ["/data"]
 
 # Puerto donde el Monitor espera al Engine (informativo: se publica con -p).
 EXPOSE 5000

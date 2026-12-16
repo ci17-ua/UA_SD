@@ -2,7 +2,7 @@
   "info": {
     "name": "WM_Registry",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Alta, token, consulta y baja de estaciones en WM_Registry por HTTPS (puerto 8443).\n\nEl certificado es autofirmado: en Postman, Settings > Certificates > CA certificates, activar y elegir certificados/servidor.crt (o, solo para probar, desactivar Settings > General > SSL certificate verification).\n\nEjecutar en orden: el alta guarda el secreto y el token en las variables de la coleccion, y las demas peticiones los usan. Para probar contra AWS, cambiar registry_url a https://<IP_elastica>:8443."
+    "description": "Alta, token, consulta y baja de estaciones en WM_Registry por HTTPS (puerto 8443).\n\nEl certificado es autofirmado: en Postman, Settings > Certificates > CA certificates, activar y elegir certificados/servidor.crt (o, solo para probar, desactivar Settings > General > SSL certificate verification).\n\nEjecutar en orden: el alta guarda el secreto y el token en las variables de la coleccion, y las demas peticiones los usan. Para probar contra AWS, cambiar registry_url a https://IP_ELASTICA:8443 (por ejemplo https://100.62.177.74:8443)."
   },
   "variable": [
     {

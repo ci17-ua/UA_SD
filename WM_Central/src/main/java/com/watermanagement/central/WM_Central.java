@@ -114,6 +114,11 @@ public class WM_Central{
         clima.start();
 
         //--------------------------------------------------------------------------------------------------------------------------------
+        //HILO DE ALTAS Y BAJAS: CADA 2 SEGUNDOS MIRA EN LA BD LAS ESTACIONES QUE HA DADO DE ALTA O DE BAJA WM_Registry
+        Thread altas_bajas = new Hilo_Registro(registro, productor, dbmg);
+        altas_bajas.start();
+
+        //--------------------------------------------------------------------------------------------------------------------------------
         //ORDENES A UNA ESTACION O A TODAS (INICIAR RIEGO, BLOQUEAR Y ACTIVAR): LAS USAN EL PANEL WEB Y EL MENU
         Ordenes ordenes = new Ordenes(registro, dbmg, productor);
 
