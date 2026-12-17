@@ -18,6 +18,10 @@ import com.watermanagement.central.kafka.ProductorKafka;
 //GUARDA EN LA BD EL RIEGO EN CURSO DE CADA ESTACION, LOS OPERARIOS Y EL ESTADO DE LAS ESTACIONES, Y AUDITA CADA PASO
 public class Hilo_Kafka_Central extends Thread{
 
+    //ULTIMA IP CONOCIDA DE CADA OPERARIO (LA DE SU ULTIMA PETICION). LA USA avisar(), QUE ES static, PARA AUDITAR LOS DENEGADOS
+    //CON LA IP DEL OPERARIO SIN TENER QUE PREGUNTARLE OTRA VEZ A KAFKA
+    public static final Map<String, String> ip_conocida = new java.util.concurrent.ConcurrentHashMap<>();
+
     public String servidor_kafka;
     public DatabaseManager dbmg;
     public Map<String, Estacion> registro;
@@ -183,6 +187,9 @@ public class Hilo_Kafka_Central extends Thread{
         String ip = null;
         if(esOperario(id_operario)){
             ip = ip_operarios.ip(id_operario);
+            if(ip != null){
+                ip_conocida.put(id_operario, ip);
+            }
         }
 
         System.out.println();
@@ -423,8 +430,10 @@ public class Hilo_Kafka_Central extends Thread{
         productor.enviar("respuestas-fo", null, cadena);
 
         //LOS DENEGADOS SE AUDITAN AQUI: SALEN DE VARIOS SITIOS (PETICION, RECHAZADO DEL ENGINE, RESERVA SIN INICIADO...)
+        //CON LA IP DEL OPERARIO, LA ULTIMA QUE SE LE CONOCIO EN UNA PETICION (NULL PARA CENTRAL Y WS)
         if(tipo.equals("DENEGADO")){
-            Auditoria.registrar(id_operario, null, "PETICION_DENEGADA", Auditoria.AVISO, resto + " (PETICION " + corto(id_peticion) + ")");
+            Auditoria.registrar(id_operario, ip_conocida.get(id_operario), "PETICION_DENEGADA", Auditoria.AVISO,
+                                resto + " (PETICION " + corto(id_peticion) + ")");
         }
 
         //EL MISMO TEXTO QUE ENSEÑA EL FO, PARA LA COLUMNA ultimo_mensaje

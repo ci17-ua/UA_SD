@@ -1,6 +1,25 @@
 # CIUDAD DE CADA ESTACION (ID=Ciudad,PAIS). SE PUEDE EDITAR CON WM_W EN MARCHA
-# Para la demostracion: Yakutsk,RU (bajo cero), London,GB o Bergen,NO (suele llover)
+# WM_W consulta cada CIUDAD DISTINTA una vez cada 4 s (15 consultas por minuto por ciudad) y el plan gratuito de OpenWeather
+# admite 60 por minuto: las 20 estaciones se reparten en 3 ciudades (45/min), con sitio para una ciudad mas en la demostracion
+# Para la demostracion: Yakutsk,RU (bajo cero). Lluvia: una ciudad donde este lloviendo ese dia (Bergen,NO o London,GB suelen)
+# Al cambiar una ciudad desde el menu de WM_W se reescribe este fichero y solo queda la primera linea de comentario
 WS-01=Alicante,ES
-WS-02=Madrid,ES
-WS-03=Valencia,ES
-WS-04=Murcia,ES
+WS-02=Alicante,ES
+WS-03=Alicante,ES
+WS-04=Alicante,ES
+WS-05=Alicante,ES
+WS-06=Alicante,ES
+WS-07=Alicante,ES
+WS-08=Valencia,ES
+WS-09=Valencia,ES
+WS-10=Valencia,ES
+WS-11=Valencia,ES
+WS-12=Valencia,ES
+WS-13=Valencia,ES
+WS-14=Valencia,ES
+WS-15=Madrid,ES
+WS-16=Madrid,ES
+WS-17=Madrid,ES
+WS-18=Madrid,ES
+WS-19=Madrid,ES
+WS-20=Madrid,ES
