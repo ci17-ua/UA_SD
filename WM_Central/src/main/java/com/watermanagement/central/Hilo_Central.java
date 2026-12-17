@@ -94,11 +94,13 @@ public class Hilo_Central extends Thread{
                 System.out.println("LA ESTACION " + estacion.idEstacion + " SE HA DESCONECTADO");
                 Auditoria.registrar(estacion.idEstacion, ip, "DESCONEXION", Auditoria.AVISO, null);
 
-                //SI ESTABA REGANDO, SE AVISA AL OPERARIO. EL ENGINE, SIN MONITOR, PARA SOLO Y ENVIA SU FIN (Y CON EL, EL RESUMEN)
+                //SI ESTABA REGANDO, SE AVISA AL OPERARIO. EL ENGINE SIGUE VIVO: TERMINA EL RIEGO Y ENVIA SU FIN POR KAFKA (Y CON EL, EL RESUMEN)
+                //SI EL ENGINE TAMBIEN HA CAIDO, EL RIEGO SE CIERRA CUANDO VUELVA (SU FICHERO riego-<ID>.txt)
                 Riego riego = estacion.getRiego();
                 if(riego != null){
                     Hilo_Kafka_Central.avisar(productor, dbmg, "PASO", riego.idPeticion, riego.idOperario,
-                                              "SE HA PERDIDO LA CONEXION CON LA ESTACION " + estacion.idEstacion);
+                                              "SE HA PERDIDO LA CONEXION CON EL MONITOR DE " + estacion.idEstacion
+                                              + ": EL RIEGO EN CURSO SIGUE HASTA SU FIN");
                 }
             }
             try{

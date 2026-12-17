@@ -322,7 +322,7 @@ if(-not $CentralHost -or -not $CentralPuerto -or -not $KafkaHost -or -not $Kafka
     return
 }
 if(-not (Test-Path $CERTIFICADO)){
-    Write-Host "NO ESTA EL CERTIFICADO $CERTIFICADO: SIN EL, LOS MONITORS NO PUEDEN HABLAR CON EL REGISTRY NI CON CENTRAL" -ForegroundColor Red
+    Write-Host "NO ESTA EL CERTIFICADO ${CERTIFICADO}: SIN EL, LOS MONITORS NO PUEDEN HABLAR CON EL REGISTRY NI CON CENTRAL" -ForegroundColor Red
     return
 }
 

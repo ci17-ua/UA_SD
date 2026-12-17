@@ -223,7 +223,7 @@ if(-not $KafkaHost -or -not $KafkaPuerto){
     return
 }
 if((Test-Path $SECRETOS) -and -not (Test-Path $CERTIFICADO)){
-    Write-Host "NO ESTA EL CERTIFICADO $CERTIFICADO: SIN EL, LOS OPERARIOS NO PUEDEN ENTRAR A KAFKA CON SEGURIDAD" -ForegroundColor Red
+    Write-Host "NO ESTA EL CERTIFICADO ${CERTIFICADO}: SIN EL, LOS OPERARIOS NO PUEDEN ENTRAR A KAFKA CON SEGURIDAD" -ForegroundColor Red
     return
 }
 
