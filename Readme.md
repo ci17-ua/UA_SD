@@ -1,61 +1,121 @@
-# WaterManagement · Release 1
+# WaterManagement · Release 2
 
-Práctica de **Sistemas Distribuidos** (Universidad de Alicante, curso 2026/27): simulación de la gestión centralizada del riego de los parques y jardines de una ciudad.
+Práctica de **Sistemas Distribuidos** (Universidad de Alicante, curso 2026/27): simulación de la gestión centralizada del riego de los parques y jardines de una ciudad. La Release 2 añade a la Release 1 un API REST propio, el consumo de un API de terceros (OpenWeather) y seguridad: canal cifrado, autenticación con credenciales caducables, cifrado simétrico de los mensajes y auditoría.
 
 **Integrantes:** Carlos Ichim y Osama Etalai Talea.
 
 ## Módulos
 
-| Módulo | Carpeta | Qué hace |
+| Módulo | Carpeta | Dónde | Qué hace |
+|---|---|---|---|
+| WM_Central | `WM_Central` | Nube | Autentica las estaciones, autoriza los riegos y envía las órdenes. Desde su menú se inician riegos y se bloquean, activan o revocan las claves de las estaciones |
+| WM_Registry | `WM_Registry` | Nube | API REST por HTTPS para el alta, el token, la consulta y la baja de las estaciones |
+| API_Central | `API_Central` | Nube | API REST con el estado de la red (estaciones, riegos, operarios, clima y auditoría) y entrada de las alertas de WM_W |
+| WM_Front | `WM_Front` | Nube | Panel web público (Node.js). Todo lo que muestra lo pide a API_Central |
+| Kafka y SQLite | `WM_Central/docker-compose.yml` | Nube | Kafka para los mensajes con las estaciones y los operarios; una BD SQLite compartida por Central, el Registry y API_Central |
+| WM_FO (operario) | `WM_FO` | PC 1 | Pide riegos desde un menú o desde un fichero y sigue su evolución |
+| WM_W | `WM_W` | PC 1 | Consulta OpenWeather cada 4 segundos y notifica a API_Central las alertas de helada o lluvia |
+| WM_WS_M (Monitor) | `WM_WS/WS_M` | PC 2 | Da de alta la estación en el Registry, se autentica en Central y le informa cada segundo de la salud de su Engine |
+| WM_WS_E (Engine) | `WM_WS/WS_E` | PC 2 | Riega, simula el caudal, envía la telemetría cifrada y simula averías |
+
+## Comunicaciones
+
+| Entre | Cómo | Puerto |
 |---|---|---|
-| WM_Central | `WM_Central` | Registra y autentica las estaciones, autoriza los riegos, envía órdenes y sirve el panel web. Base de datos SQLite |
-| WM_WS_M (Monitor) | `WM_WS/WS_M` | Autentica la estación en Central y le informa cada segundo de la salud de su Engine (sockets) |
-| WM_WS_E (Engine) | `WM_WS/WS_E` | Riega, simula el caudal, publica la telemetría en Kafka y simula averías |
-| WM_FO (operario) | `WM_FO` | Pide riegos desde un menú o desde un fichero y sigue su evolución (Kafka) |
-| API_Central | `API_Central` | API REST con el estado de la red (estaciones, riegos, operarios, clima, auditoría) y entrada de las alertas de WM_W. Release 2 |
-| WM_W | `WM_W` | Consulta OpenWeather cada 4 s y notifica a API_Central las alertas de helada o lluvia. Release 2 |
-| WM_Front | `WM_Front` | Panel web público (Node.js) que muestra el estado consultando API_Central. Release 2 |
+| Monitor → WM_Registry | API REST por HTTPS | 8443 |
+| Monitor → WM_Central | Socket TLS con tramas `<STX><DATOS><ETX><LRC>` | 9090 |
+| Monitor ↔ Engine | Socket con tramas (en el mismo PC) | 5000 |
+| WM_Central ↔ Engine | Kafka: `ordenes-ws` y `telemetria-ws`, cifrados con AES-256-GCM | 9092 |
+| WM_FO ↔ WM_Central | Kafka: `peticiones-riego`, `respuestas-fo` y `estado-estaciones` | 9092 |
+| WM_W → API_Central | API REST por HTTP | 8081 |
+| Navegador → WM_Front → API_Central | HTTP | 3000 |
+| WM_Central, WM_Registry y API_Central | Base de datos SQLite compartida (`docs/DB.md`) | — |
+
+## Seguridad
+
+| Mecanismo | Cómo |
+|---|---|
+| Canal seguro con el Registry | HTTPS con un certificado autofirmado (`certificados/`). El Monitor solo confía en `servidor.crt` |
+| Credenciales | En el alta, el Registry entrega un secreto permanente y un token que caduca a los 5 minutos. En la BD solo se guarda su SHA-256 |
+| Autenticación en Central | Socket TLS con el mismo certificado. La estación envía `AUTENTICAR#ID#TOKEN` y Central le devuelve su clave de cifrado |
+| Cifrado de los mensajes | AES-256-GCM con una clave distinta por estación, generada por Central y guardada en la BD, nunca en el código. El ID de la estación va como dato autenticado (AAD) |
+| Clave cambiada | Si una clave cambia en un solo extremo, Central, el Engine y el Front muestran «mensajes no comprensibles». Se recupera cuando la clave vuelve a coincidir. La opción 5 del Engine lo simula |
+| Revocación | La opción 5 del menú de Central borra la clave de una estación, que queda fuera de servicio hasta que su Monitor se vuelve a autenticar (opción 6) |
+| Auditoría | Tabla `auditoria` y ficheros JSONL: fecha, quién, desde qué IP, qué acción y su detalle (`docs/DB.md`) |
+| Secretos fuera del repositorio | `certificados/servidor.p12`, `WM_Central/secretos.env` (contraseña del certificado) y `WM_W/config/apikey.txt` (API key de OpenWeather) están en `.gitignore` |
 
 ## Tecnologías
 
-Java 25, Maven, sockets TCP, Apache Kafka 4.3.1, SQLite, Docker y Docker Compose, AWS (EC2).
+Java 25, Maven, sockets TCP y TLS, HTTPS, Apache Kafka 4.3.1, SQLite, Node.js, Docker y Docker Compose, AWS (EC2) y GitHub Actions.
 
-## Compilar
+## Despliegue
 
-Desde la carpeta de cada módulo:
+### Nube (AWS EC2)
+
+En la instancia, con el repositorio clonado, se copian una vez a mano los dos ficheros que no están en GitHub: `certificados/servidor.p12` y `WM_Central/secretos.env`, con la línea `WM_KEYSTORE_PASSWORD=...` (ver `certificados/LEEME.md`). La IP elástica va en `WM_Central/.env`. El grupo de seguridad tiene que tener abiertos los puertos 9090, 9092, 8443, 8081 y 3000.
+
+```
+cd WM_Central
+docker compose up -d --build
+docker attach central
+```
+
+- El compose levanta Kafka, crea los topics y arranca Central, el Registry, API_Central y el Front. Central, el Registry y API_Central montan el mismo volumen con la BD.
+- `docker attach central` abre el menú de Central. Para salir sin pararlo: Ctrl+P y después Ctrl+Q.
+
+### PC 1 del laboratorio: operarios y WM_W
+
+```
+cd WM_FO
+docker compose build fo-op01
+docker compose up -d --no-build
+docker compose run --rm fo-menu
+cd ..\WM_W
+docker compose run --rm --build wm-w
+```
+
+- `up -d` lanza los 20 operarios, que leen sus peticiones de `WM_FO/peticiones/`. `run --rm fo-menu` lanza uno más (OP99) con menú.
+- La dirección de Kafka va en `WM_FO/.env` y la de API_Central en `WM_W/.env`.
+- WM_W lee las ciudades de `WM_W/config/ciudades.txt`, que se pueden cambiar en marcha desde su menú. El API key se pone con la opción 4 o en `WM_W/config/apikey.txt`.
+
+### PC 2 del laboratorio: estaciones
+
+```
+cd WM_WS
+docker compose build monitor-ws01 engine-ws01
+docker compose up -d --no-build
+docker attach monitor-ws01
+```
+
+- `up -d` lanza las 20 estaciones (un Monitor y un Engine cada una). Cada Monitor se da de alta solo en el Registry la primera vez y guarda su secreto en un volumen.
+- Las direcciones de Central, Kafka y el Registry van en `WM_WS/.env`.
+- `docker attach` abre el menú de un Monitor o de un Engine.
+
+### Todo en un PC (pruebas)
+
+Los `.env` del repositorio apuntan a AWS. Para probar en local, se sustituyen las direcciones en la terminal antes de lanzar los compose:
+
+```
+$env:KAFKA_HOST_PUBLICO="host.docker.internal"
+$env:CENTRAL_HOST="host.docker.internal"
+$env:KAFKA_HOST="host.docker.internal"
+$env:REGISTRY_URL="https://host.docker.internal:8443"
+$env:API_CENTRAL_URL="http://host.docker.internal:8081"
+```
+
+## Compilar sin Docker
+
+Desde la carpeta de cada módulo Java:
 
 ```
 mvn clean package
 ```
 
-Cada módulo genera en `target` un jar con todas sus dependencias.
-
-## Ejecutar en local
-
-Con Kafka escuchando en `localhost:9092`, cada módulo en su propia terminal y desde su carpeta:
-
-```
-java --enable-native-access=ALL-UNNAMED -jar target/WM_Central-1.0-SNAPSHOT.jar 9090 localhost 9092 8080
-java -jar target/WS_M-1.0-SNAPSHOT.jar 5001 localhost 9090 WS-01 "Parque Norte"
-java -jar target/WS_E-1.0-SNAPSHOT.jar localhost 9092 localhost 5001
-java -jar target/WM_FO-1.0-SNAPSHOT.jar localhost 9092 OP01
-```
-
-Panel web de Central: `http://localhost:8080`.
-
-## Release 2 (API_Central, WM_W y Front; la BD es la misma que la de Central):
-
-```
-WM_DB_PATH=../WM_Central/watermanagement.db java -jar target/API_Central-1.0-SNAPSHOT.jar 8081
-API_CENTRAL_URL=http://localhost:8081 java -jar target/WM_W-1.0-SNAPSHOT.jar
-API_CENTRAL_URL=http://localhost:8081 node servidor.js
-```
-
-Front: `http://localhost:3000`. API_Central: `http://localhost:8081/api/estado`. El API key de OpenWeather va en `WM_W/config/apikey.txt` (no se sube) o se pone desde el menú de WM_W.
+Cada módulo genera en `target` un jar con todas sus dependencias. Las variables de entorno y los argumentos de cada uno están en el comentario de cabecera de su clase principal.
 
 ## Protocolo de los sockets
 
-Los mensajes entre Central y el Monitor, y entre el Monitor y el Engine, viajan en tramas `<STX><DATOS><ETX><LRC>`, donde el LRC es el XOR de los bytes de los datos. Quien recibe responde `ACK` si el LRC cuadra y `NACK` si no, y con `NACK` se repite la trama (hasta 3 intentos). Al conectarse, el cliente envía `ENQ` y el servidor contesta `ACK`; quien termina de forma ordenada envía `EOT`. Lo implementa la clase `Trama`, igual en los tres módulos.
+Los mensajes entre Central y el Monitor, y entre el Monitor y el Engine, viajan en tramas `<STX><DATOS><ETX><LRC>`, donde el LRC es el XOR de los bytes de los datos. Quien recibe responde `ACK` si el LRC cuadra y `NACK` si no, y con `NACK` se repite la trama (hasta 3 intentos). Al conectarse, el cliente envía `ENQ` y el servidor contesta `ACK`; quien termina de forma ordenada envía `EOT`. Lo implementa la clase `Trama`, igual en los tres módulos. Entre el Monitor y Central, las tramas van además dentro de un socket TLS.
 
 Variables de entorno para la demostración (Monitor y Engine):
 
@@ -64,20 +124,19 @@ Variables de entorno para la demostración (Monitor y Engine):
 | `WM_TRAMAS_ERROR` | Probabilidad (0 a 1) de enviar una trama con el LRC mal a propósito, para ver los `NACK` y las repeticiones |
 | `WM_TRAMAS_TRAZA=1` | Muestra cada trama que se envía y se recibe |
 
-## Despliegue
-
-- **Cloud (AWS EC2):** `WM_Central/docker-compose.yml` levanta Kafka, crea los topics y arranca Central, API_Central (puerto 8081) y el Front (puerto 3000). Central y API_Central montan el mismo volumen con la BD. La IP pública de la instancia va en `WM_Central/.env`.
-- **Laboratorio:** `WM_WS/docker-compose.yml` (estaciones, PC 2), `WM_FO/docker-compose.yml` (operarios, PC 1) y `WM_W/docker-compose.yml` (oficina meteorológica, PC 1). La dirección de Central, Kafka y API_Central va en el `.env` de cada carpeta.
-
-La guía de despliegue completa está en la memoria de la práctica.
-
 ## CI/CD
 
-`.github/workflows/ci-cd.yml`: con cada push a `main`, GitHub Actions compila los cuatro módulos con Maven y, si todo compila, entra por SSH en la instancia de AWS y relanza Central (`git pull` y `docker compose up -d --build` en `WM_Central`). La IP y la clave SSH van en los secretos `EC2_HOST` y `EC2_SSH_KEY` del repositorio.
+`.github/workflows/ci-cd.yml`:
+
+- **CI:** con cada push o pull request a `main`, GitHub Actions compila con Maven los siete módulos Java (WM_Central, WM_Registry, API_Central, WM_W, WM_FO, Monitor y Engine) y comprueba la sintaxis del servidor del Front.
+- **CD:** si todo compila y es un push a `main`, entra por SSH en la instancia de AWS, hace `git pull` y `docker compose up -d --build` en `WM_Central`, y comprueba que Central, el Registry, API_Central y el Front responden.
+
+La IP y la clave SSH van en los secretos `EC2_HOST` y `EC2_SSH_KEY` del repositorio. La guía de despliegue completa está en la memoria de la práctica.
 
 ## Documentación
 
-- `docs/DB.md`: base de datos compartida.
+- `docs/DB.md`: base de datos compartida y códigos de auditoría.
 - `docs/API_Central.md`: API REST de API_Central y funcionamiento de WM_W.
-- `docs/postman/`: colección de Postman de API_Central con los entornos `Local` y `AWS`.
+- `docs/postman/`: colecciones de Postman de WM_Registry y de API_Central, con los entornos `Local` y `AWS`.
+- `certificados/LEEME.md`: cómo se genera el certificado de la nube.
 - `prompts/prompts.md`: consultas realizadas a la IA durante el desarrollo.

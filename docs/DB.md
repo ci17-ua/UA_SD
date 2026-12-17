@@ -26,11 +26,11 @@ La base de datos es el único punto de contacto entre esos módulos: ninguno lla
 | `claves` | WM_Central | WM_Central, API_Central (solo si existe la fila y `creada`, **nunca** `clave`) |
 | `clima` | API_Central (con lo que le envía WM_W) | WM_Central (columna `alerta`), API_Central |
 | `auditoria` | WM_Central, WM_Registry y API_Central | API_Central |
-| `sistema` | WM_Central (sus claves) y API_Central (las de WM_W) | API_Central |
+| `sistema` | WM_Central (sus claves) y API_Central (las de WM_W) | API_Central, WM_Central (`wm_w_latido` y `openweather`) |
 
 ## Tabla `estaciones`
 
-Una fila por estación dada de alta. La crea WM_Registry en el alta (hasta la capa 5, todavía la crea Central con el `ALTA` del socket) y la borra en la baja. WM_Central actualiza el estado.
+Una fila por estación dada de alta. La crea WM_Registry en el alta y la borra en la baja. WM_Central actualiza el estado.
 
 | Campo | Tipo | Restricción | Contenido |
 |---|---|---|---|
@@ -64,7 +64,7 @@ Una fila por estación que está regando o tiene un riego reservado. WM_Central 
 | `confirmado` | INTEGER | 0 o 1 | 0: reservado, esperando el `INICIADO` del Engine. 1: regando |
 | `caudal` | REAL | NOT NULL | Caudal actual en L/min |
 | `volumen` | REAL | NOT NULL | Volumen acumulado en litros |
-| `inicio` | TEXT | NOT NULL | Cuándo empezó (los segundos regados salen de aquí) |
+| `inicio` | TEXT | NOT NULL | Cuándo llegó el `INICIADO` del Engine. API_Central calcula los segundos regados desde aquí, sin pasar de `duracion` |
 | `actualizado` | TEXT | NOT NULL | Último `DATOS` recibido |
 
 ## Tabla `operarios`
@@ -74,7 +74,7 @@ Una fila por operario. Se da de alta con su primera petición (`INSERT OR IGNORE
 | Campo | Tipo | Restricción | Contenido |
 |---|---|---|---|
 | `id` | TEXT | PRIMARY KEY | ID del operario (`OP01`) |
-| `ip` | TEXT | | IP del PC del operario, que el FO envía en su petición |
+| `ip` | TEXT | | IP del PC del operario. El FO no la envía (no cambia respecto de la Release 1): Central se la pregunta a Kafka, que conoce la IP de cada miembro del grupo de consumidores `fo-<ID>` |
 | `id_estacion` | TEXT | | Estación que le está regando ahora (NULL si ninguna) |
 | `ultimo_mensaje` | TEXT | | Último paso o resultado que le envió Central (`RIEGO AUTORIZADO`, `RIEGO DENEGADO POR: ...`) |
 | `ultima_actividad` | TEXT | NOT NULL | Cuándo le envió Central ese mensaje |
@@ -120,7 +120,7 @@ Una fila por estación con su ciudad y su último clima. La escribe API_Central 
 
 ## Tabla `auditoria`
 
-Una fila por evento, nunca se modifica ni se borra. La escriben WM_Central, WM_Registry y API_Central. Además, cada módulo escribe el mismo evento en su fichero `auditoria.jsonl` (una línea JSON por evento).
+Una fila por evento, nunca se modifica ni se borra. La escriben WM_Central, WM_Registry y API_Central. Además, cada módulo escribe el mismo evento en su propio fichero JSONL del volumen, una línea JSON por evento: `auditoria.jsonl` (WM_Central), `auditoria_WM_Registry.jsonl` y `auditoria_API_Central.jsonl`.
 
 | Campo | Tipo | Restricción | Contenido |
 |---|---|---|---|
@@ -133,13 +133,43 @@ Una fila por evento, nunca se modifica ni se borra. La escriben WM_Central, WM_R
 | `nivel` | TEXT | `INFO`, `AVISO` o `ERROR` | Gravedad. El Front muestra los `ERROR` como errores |
 | `detalle` | TEXT | | Parámetros o descripción del evento |
 
-Códigos de `accion` que se usan (la lista puede crecer):
+Códigos de `accion` que se usan:
 
-| Módulo | Códigos |
-|---|---|
-| WM_Registry | `ALTA`, `ALTA_KO`, `BAJA`, `TOKEN_EMITIDO`, `CREDENCIALES_KO` |
-| WM_Central | `AUTENTICACION_OK`, `AUTENTICACION_KO`, `DESCONEXION`, `CAMBIO_ESTADO`, `FUGA`, `FUGA_RESUELTA`, `BLOQUEO`, `ACTIVACION`, `PETICION`, `PETICION_DENEGADA`, `RIEGO_INICIO`, `RIEGO_FIN`, `ALERTA_CLIMA`, `FIN_ALERTA_CLIMA`, `CLAVES_REVOCADAS`, `ERROR_CIFRADO`, `CIFRADO_RESTAURADO`, `ERROR` |
-| API_Central | `ALERTA_CLIMA`, `FIN_ALERTA_CLIMA`, `ERROR_OPENWEATHER`, `OPENWEATHER_RESTAURADO`, `ACCESO_DENEGADO` (detalle en `docs/API_Central.md`) |
+| Módulo | Código | Nivel | Cuándo |
+|---|---|---|---|
+| WM_Registry | `ALTA` | INFO | Una estación se da de alta (el detalle es su ubicación) |
+| WM_Registry | `ALTA_KO` | AVISO | Alta rechazada: faltan datos, JSON incorrecto o `YA_REGISTRADA` |
+| WM_Registry | `TOKEN_EMITIDO` | INFO | El Registry entrega un token nuevo (el detalle es cuándo caduca) |
+| WM_Registry | `CREDENCIALES_KO` | AVISO | Token, consulta o baja sin cabecera `Authorization` o con el secreto incorrecto |
+| WM_Registry | `BAJA` | AVISO | Una estación se da de baja |
+| WM_Central | `AUTENTICACION_OK` | INFO | Una estación se autentica en el socket TLS (el detalle es su estado) |
+| WM_Central | `AUTENTICACION_KO` | AVISO o ERROR | Autenticación rechazada: `NO_REGISTRADA`, `TOKEN_INVALIDO`, `TOKEN_CADUCADO`, `YA_CONECTADA`, mensaje no válido, conexión sin TLS o error de la BD |
+| WM_Central | `CLAVE_GENERADA` | INFO | Central genera la clave AES-256 de una estación |
+| WM_Central | `DESCONEXION` | AVISO | Se cae el Monitor de una estación, o se da de baja en el Registry |
+| WM_Central | `FUGA` | ERROR | El Engine de una estación no responde bien a su Monitor |
+| WM_Central | `FUGA_RESUELTA` | INFO | La estación se recupera de la fuga o avería |
+| WM_Central | `BLOQUEO` | AVISO | Central bloquea una estación desde su menú |
+| WM_Central | `ACTIVACION` | INFO | Central la vuelve a activar |
+| WM_Central | `PETICION` | INFO | Llega una petición de riego (de un operario, de Central o manual del Engine) |
+| WM_Central | `PETICION_DENEGADA` | AVISO | Central deniega una petición (el detalle es el motivo) |
+| WM_Central | `RIEGO_INICIO` | INFO | El Engine confirma que empieza a regar |
+| WM_Central | `RIEGO_FIN` | INFO | Termina un riego (litros, segundos y motivo) |
+| WM_Central | `ALERTA_CLIMA` | AVISO | Central para una estación por una alerta de WM_W |
+| WM_Central | `FIN_ALERTA_CLIMA` | INFO | Termina la alerta y la estación se restaura |
+| WM_Central | `WM_W_NO_RESPONDE` | AVISO | Más de 12 segundos sin noticias de WM_W |
+| WM_Central | `WM_W_RESTAURADO` | INFO | WM_W vuelve a responder |
+| WM_Central | `ERROR_CIFRADO` | ERROR | Central no puede descifrar los mensajes de una estación («mensajes no comprensibles») |
+| WM_Central | `CIFRADO_RESTABLECIDO` | INFO | Los mensajes de esa estación se vuelven a entender |
+| WM_Central | `CLAVES_REVOCADAS` | AVISO | Central revoca las claves de una estación desde su menú |
+| WM_Central | `REVOCACION_CONFIRMADA` | INFO | El Engine confirma que ha borrado su clave |
+| WM_Central | `CLAVES_RENOVADAS` | INFO | La estación se vuelve a autenticar y recibe una clave nueva |
+| API_Central | `ALERTA_CLIMA` | AVISO | WM_W notifica una alerta de helada o lluvia |
+| API_Central | `FIN_ALERTA_CLIMA` | INFO | WM_W cancela la alerta |
+| API_Central | `ERROR_OPENWEATHER` | ERROR | WM_W no puede consultar OpenWeather (el detalle es el motivo) |
+| API_Central | `OPENWEATHER_RESTAURADO` | INFO | WM_W vuelve a poder consultar OpenWeather |
+| API_Central | `ACCESO_DENEGADO` | AVISO | Escritura sin la cabecera `X-Clave-WMW` correcta (solo si `API_CENTRAL_CLAVE` está definida) |
+
+Las alertas de clima aparecen dos veces, y es a propósito: API_Central registra que WM_W la ha notificado (origen `WM_W`, con su IP) y WM_Central registra que ha parado la estación.
 
 ## Tabla `sistema`
 
@@ -153,10 +183,10 @@ Pares clave-valor con el estado general. Sirve para que API_Central sepa si Cent
 
 | Clave | La escribe | Significado |
 |---|---|---|
-| `central_arranque` | WM_Central | `actualizado` = cuándo arrancó Central por última vez |
+| `central_arranque` | WM_Central, al arrancar | `actualizado` = cuándo arrancó Central por última vez |
 | `central_latido` | WM_Central, cada 2 segundos | Si `actualizado` tiene más de 6 segundos, API_Central responde «Central no responde» |
-| `wm_w_latido` | API_Central, con cada envío de WM_W | Si tiene más de 12 segundos (tres consultas perdidas), WM_W no está funcionando |
-| `openweather` | API_Central, con lo que le dice WM_W | `OK`, o el error de OpenWeather («Imposible acceder al clima. Conexión con OpenWeather no disponible») |
+| `wm_w_latido` | API_Central, con cada envío de WM_W | Si tiene más de 12 segundos (tres consultas perdidas), WM_W no está funcionando. Lo miran API_Central (para el Front) y WM_Central (para su consola) |
+| `openweather` | API_Central, con lo que le dice WM_W | `OK`, o el error de OpenWeather («Imposible acceder al clima. Conexión con OpenWeather no disponible»). También lo miran los dos |
 
 ## Datos de prueba
 
