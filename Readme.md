@@ -37,12 +37,13 @@ Práctica de **Sistemas Distribuidos** (Universidad de Alicante, curso 2026/27):
 |---|---|
 | Canal seguro con el Registry | HTTPS con un certificado autofirmado (`certificados/`). El Monitor solo confía en `servidor.crt` |
 | Credenciales | En el alta, el Registry entrega un secreto permanente y un token que caduca a los 5 minutos. En la BD solo se guarda su SHA-256 |
+| Certificado de la estación | Cada Monitor genera la primera vez su propio certificado autofirmado (CN = ID de la estación) y lo presenta al Registry (TLS mutuo). En el alta el Registry fija su huella y desde entonces exige el secreto y además ese certificado. La clave privada no sale nunca del PC de la estación |
 | Autenticación en Central | Socket TLS con el mismo certificado. La estación envía `AUTENTICAR#ID#TOKEN` y Central le devuelve su clave de cifrado |
 | Cifrado de los mensajes | AES-256-GCM con una clave distinta por estación, generada por Central y guardada en la BD, nunca en el código. El ID de la estación va como dato autenticado (AAD) |
 | Clave cambiada | Si una clave cambia en un solo extremo, Central, el Engine y el Front muestran «mensajes no comprensibles». Se recupera cuando la clave vuelve a coincidir. La opción 5 del Engine lo simula |
 | Revocación | La opción 5 del menú de Central borra la clave de una estación, que queda fuera de servicio hasta que su Monitor se vuelve a autenticar (opción 6) |
 | Auditoría | Tabla `auditoria` y ficheros JSONL: fecha, quién, desde qué IP, qué acción y su detalle (`docs/DB.md`) |
-| Secretos fuera del repositorio | `certificados/servidor.p12`, `WM_Central/secretos.env` (contraseña del certificado) y `WM_W/config/apikey.txt` (API key de OpenWeather) están en `.gitignore` |
+| Secretos fuera del repositorio | `certificados/servidor.p12`, `WM_Central/secretos.env` (contraseña del certificado) y `WM_W/config/apikey.txt` (API key de OpenWeather) están en `.gitignore`. El secreto y el certificado de cada estación se quedan en un volumen de Docker de su PC |
 
 ## Tecnologías
 

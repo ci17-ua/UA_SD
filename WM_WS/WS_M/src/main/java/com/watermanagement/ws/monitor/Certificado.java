@@ -12,6 +12,13 @@ public class Certificado{
 
     //SSLContext QUE SOLO CONFIA EN ESE CERTIFICADO (NI SIQUIERA EN LOS DE LAS AUTORIDADES DE INTERNET)
     public static SSLContext confianza(String ruta) throws Exception{
+        return confianza(ruta, null);
+    }
+
+    //EXTRA: ADEMAS, CON EL CERTIFICADO DE LA ESTACION (CertificadoEstacion) PARA PRESENTARLO CUANDO EL SERVIDOR LO PIDA
+    //EL REGISTRY LO PIDE; CENTRAL NO, ASI QUE EN EL SOCKET CON CENTRAL NO SE ENVIA
+    //claves NULL: SIN CERTIFICADO DE LA ESTACION
+    public static SSLContext confianza(String ruta, KeyManager[] claves) throws Exception{
         X509Certificate cert;
         try(InputStream entrada = new FileInputStream(ruta)){
             cert = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(entrada);
@@ -23,7 +30,7 @@ public class Certificado{
         TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         tmf.init(confianza);
         SSLContext ssl = SSLContext.getInstance("TLS");
-        ssl.init(null, tmf.getTrustManagers(), null);
+        ssl.init(claves, tmf.getTrustManagers(), null);
         return ssl;
     }
 }

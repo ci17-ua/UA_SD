@@ -23,6 +23,7 @@ import javax.net.ssl.SSLContext;
 //  WM_REGISTRY_URL    DIRECCION DEL REGISTRY: https://<IP>:8443 (OBLIGATORIA)
 //  WM_CERTIFICADO     CERTIFICADO DE LA NUBE EN EL QUE SE CONFIA (POR DEFECTO servidor.crt; EN DOCKER /certificados/servidor.crt)
 //  WM_SECRETOS_DIR    CARPETA DEL FICHERO secreto-<ID>.txt (POR DEFECTO LA ACTUAL; EN DOCKER EL VOLUMEN /data)
+//                     Y DEL CERTIFICADO DE LA ESTACION certificado-<ID>.p12 (EXTRA: CertificadoEstacion)
 public class WM_WS_M{
 
     //------------------------------------------------------------------------------------------------------------------------------------
@@ -40,6 +41,7 @@ public class WM_WS_M{
     public static SSLContext ssl;                         //SOLO CONFIA EN EL CERTIFICADO DE LA NUBE (REGISTRY Y CENTRAL)
     public static ClienteRegistry registry;
     public static File fichero_secreto;                   //<WM_SECRETOS_DIR>/secreto-<ID>.txt
+    public static CertificadoEstacion certificado_estacion;   //EXTRA: SU CERTIFICADO AUTOFIRMADO PARA EL REGISTRY
 
     //EL TOKEN SOLO SE GUARDA EN MEMORIA: DURA 5 MINUTOS Y SE PIDE OTRO CUANDO HACE FALTA
     private static String token = null;
@@ -139,6 +141,7 @@ public class WM_WS_M{
         }
         guardarSecreto(r.campo("secreto"));
         guardarToken(r.campo("token"), r.campo("caduca"));
+        ubicacion = ubic;
         System.out.println("ALTA CORRECTA EN WM_REGISTRY: " + id_estacion + " EN " + ubic + " (TOKEN HASTA " + r.campo("caduca") + ")");
         return null;
     }
@@ -271,21 +274,22 @@ public class WM_WS_M{
         }
     }
 
-    //OPCION 1: ALTA. LA UBICACION, SI NO SE PASO AL LANZAR EL MONITOR, SE PIDE POR TECLADO
+    //OPCION 1: ALTA. LA UBICACION SE PIDE SIEMPRE POR TECLADO: ASI SE PUEDE CAMBIAR CON BAJA (OPCION 4) Y ALTA
+    //SI SE PASO AL LANZAR EL MONITOR, CON ENTER SE DEJA ESA
     public static void alta(BufferedReader buffer) throws IOException{
         if(tieneSecreto()){
             System.out.println("LA ESTACION YA ESTA DADA DE ALTA (ESTE MONITOR TIENE SU SECRETO)");
             return;
         }
 
-        String ubic = ubicacion;
+        System.out.println("UBICACION DE LA ESTACION" + (ubicacion != null ? " (ENTER PARA DEJAR " + ubicacion + ")" : "") + ": ");
+        String ubic = buffer.readLine();
         if(ubic == null){
-            System.out.println("UBICACION DE LA ESTACION: ");
-            ubic = buffer.readLine();
-            if(ubic == null){
-                return;
-            }
-            ubic = ubic.trim();
+            return;
+        }
+        ubic = ubic.trim();
+        if(ubic.isEmpty() && ubicacion != null){
+            ubic = ubicacion;
         }
         if(ubic.isEmpty() || ubic.contains("#")){
             System.out.println("LA UBICACION NO PUEDE ESTAR VACIA NI CONTENER #!!");
@@ -354,7 +358,8 @@ public class WM_WS_M{
         System.out.println("ESTACION:  " + id_estacion + (ubicacion != null ? " (" + ubicacion + ")" : ""));
         System.out.println("ALTA:      " + (tieneSecreto() ? "SI (SECRETO GUARDADO EN " + fichero_secreto + ")" : "NO"));
         synchronized(WM_WS_M.class){
-            System.out.println("TOKEN:     " + (token == null ? "NINGUNO" : (tokenVigente() ? "VIGENTE" : "CADUCADO") + " (HASTA " + token_caduca + ")"));
+            System.out.println("CERTIF.:   " + certificado_estacion.descripcion());
+        System.out.println("TOKEN:     " + (token == null ? "NINGUNO" : (tokenVigente() ? "VIGENTE" : "CADUCADO") + " (HASTA " + token_caduca + ")"));
         }
         System.out.println("CENTRAL:   " + estado());
         System.out.println("CLAVE AES: " + (clave != null ? "RECIBIDA DE CENTRAL (NO SE MUESTRA)" : (claves_revocadas ? "REVOCADA POR CENTRAL (OPCION 6)" : "NINGUNA")));
@@ -365,7 +370,8 @@ public class WM_WS_M{
             try{
                 ClienteRegistry.Respuesta r = registry.consulta(id_estacion, secreto);
                 if(r.codigo == 200){
-                    System.out.println("REGISTRY:  " + r.campo("ubicacion") + ", ALTA " + r.campo("fecha_alta") + ", TOKEN HASTA " + r.campo("token_caduca"));
+                    System.out.println("REGISTRY:  " + r.campo("ubicacion") + ", ALTA " + r.campo("fecha_alta") + ", TOKEN HASTA " + r.campo("token_caduca")
+                                       + ", CERTIFICADO " + r.campo("certificado"));
                 }else{
                     System.out.println("REGISTRY:  " + r.error());
                 }
@@ -432,8 +438,14 @@ public class WM_WS_M{
             System.err.println("FALTA LA VARIABLE WM_REGISTRY_URL CON LA DIRECCION DEL REGISTRY (https://<IP>:8443)!!");
             System.exit(1);
         }
+        //EXTRA: CERTIFICADO DE LA ESTACION (SE GENERA LA PRIMERA VEZ). SIN EL, EL MONITOR SIGUE FUNCIONANDO COMO ANTES
+        certificado_estacion = new CertificadoEstacion(carpeta, id_estacion);
+        if(!certificado_estacion.preparar(id_estacion)){
+            System.err.println("NO SE HA PODIDO PREPARAR EL CERTIFICADO DE LA ESTACION: SE SIGUE SIN EL");
+            System.err.println("Error: " + certificado_estacion.error);
+        }
         try{
-            ssl = Certificado.confianza(certificado);
+            ssl = Certificado.confianza(certificado, certificado_estacion.claves);
             registry = new ClienteRegistry(url_registry, ssl);
         }catch(Exception e){
             System.err.println("NO SE HA PODIDO CARGAR EL CERTIFICADO " + certificado + "!!");
@@ -447,6 +459,7 @@ public class WM_WS_M{
         System.out.println("WM_Registry se encuentra en: " + registry.url);
         System.out.println("El identificador de la estacion es: " + id_estacion);
         System.out.println("El secreto se guarda en: " + fichero_secreto.getPath());
+        System.out.println("Certificado de la estacion: " + certificado_estacion.descripcion());
 
         //--------------------------------------------------------------------------------------------------------------------------------
         //HILO DEL MOTOR: SE LANZA UNA SOLA VEZ, AQUI, ANTES DE CONECTAR CON CENTRAL

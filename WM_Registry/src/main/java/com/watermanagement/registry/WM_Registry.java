@@ -20,6 +20,7 @@ import com.watermanagement.registry.db.EsquemaBD;
 //  WM_KEYSTORE              ALMACEN PKCS12 CON EL CERTIFICADO Y SU CLAVE PRIVADA (POR DEFECTO servidor.p12)
 //  WM_KEYSTORE_PASSWORD     SU CONTRASEÑA (OBLIGATORIA: VA EN secretos.env, QUE NO SE SUBE A GITHUB)
 //  WM_TOKEN_MINUTOS         MINUTOS QUE DURA UN TOKEN (POR DEFECTO 5)
+//  WM_CERTIFICADO_OBLIGATORIO  true: EL ALTA EXIGE EL CERTIFICADO DE LA ESTACION (POR DEFECTO false: POSTMAN PUEDE DAR ALTAS SIN EL)
 public class WM_Registry{
 
     public static final int PUERTO = 8443;
@@ -49,12 +50,14 @@ public class WM_Registry{
         String ruta_auditoria = System.getenv().getOrDefault("WM_AUDITORIA_PATH", "auditoria_WM_Registry.jsonl");
         String ruta_almacen = System.getenv().getOrDefault("WM_KEYSTORE", "servidor.p12");
         String clave_almacen = System.getenv("WM_KEYSTORE_PASSWORD");
+        boolean certificado_obligatorio = "true".equalsIgnoreCase(System.getenv().getOrDefault("WM_CERTIFICADO_OBLIGATORIO", "false").trim());
 
         System.out.println("El registry escucha por HTTPS en el puerto: " + puerto);
         System.out.println("Base de datos: " + ruta_bd);
         System.out.println("Fichero de auditoria: " + ruta_auditoria);
         System.out.println("Certificado: " + ruta_almacen);
         System.out.println("Los tokens duran " + minutos_token + " minutos");
+        System.out.println("Certificado de la estacion en el alta: " + (certificado_obligatorio ? "OBLIGATORIO" : "OPCIONAL (si se presenta, se fija)"));
 
         //--------------------------------------------------------------------------------------------------------------------------------
         //CERTIFICADO: SIN EL NO HAY HTTPS, ASI QUE SI FALTA O LA CONTRASEÑA NO ES CORRECTA EL REGISTRY NO ARRANCA
@@ -86,7 +89,9 @@ public class WM_Registry{
         //--------------------------------------------------------------------------------------------------------------------------------
         //SERVIDOR HTTPS (SUS PROPIOS HILOS ATIENDEN LAS PETICIONES: EL main PUEDE TERMINAR)
         try{
-            new ServidorRegistry(new ConsultasRegistry(ruta_bd), minutos_token).arrancar(puerto, ssl);
+            ServidorRegistry servidor = new ServidorRegistry(new ConsultasRegistry(ruta_bd), minutos_token);
+            servidor.certificado_obligatorio = certificado_obligatorio;
+            servidor.arrancar(puerto, ssl);
         }catch(IOException e){
             System.err.println("NO SE PUEDE ESCUCHAR EN EL PUERTO " + puerto + "!!");
             System.err.println("Error: " + e.toString());
@@ -96,6 +101,7 @@ public class WM_Registry{
     }
 
     //SSLContext CON EL CERTIFICADO Y LA CLAVE PRIVADA DEL ALMACEN PKCS12 (LO GENERA keytool, VER certificados/LEEME.md)
+    //Y LA CONFIANZA EN LOS CERTIFICADOS AUTOFIRMADOS DE LAS ESTACIONES (EXTRA: CertificadoCliente)
     public static SSLContext crearSSL(String ruta, char[] clave) throws Exception{
         KeyStore almacen = KeyStore.getInstance("PKCS12");
         try(InputStream entrada = new FileInputStream(ruta)){
@@ -106,7 +112,7 @@ public class WM_Registry{
         claves.init(almacen, clave);
 
         SSLContext ssl = SSLContext.getInstance("TLS");
-        ssl.init(claves.getKeyManagers(), null, null);
+        ssl.init(claves.getKeyManagers(), new TrustManager[]{new CertificadoCliente.ConfianzaEstaciones()}, null);
         return ssl;
     }
 }

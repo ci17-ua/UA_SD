@@ -9,14 +9,32 @@ import java.sql.*;
 public class ConsultasRegistry{
 
     private final String ruta;
+    private volatile boolean tabla_certificados = false;
 
     public ConsultasRegistry(String ruta){
         this.ruta = ruta;
     }
 
     //busy_timeout INCLUIDO: CENTRAL Y API_Central ESCRIBEN EN LA MISMA BD
+    //LA PRIMERA VEZ CREA LA TABLA DEL EXTRA DE CERTIFICADOS (SOLO LA USA EL REGISTRY: NO CAMBIA EL ESQUEMA DE LOS DEMAS)
     private Connection conectar() throws SQLException{
-        return EsquemaBD.conectar(ruta);
+        Connection conn = EsquemaBD.conectar(ruta);
+        if(!tabla_certificados){
+            try(Statement st = conn.createStatement()){
+                st.execute("""
+                    CREATE TABLE IF NOT EXISTS certificados_ws(
+                        id_estacion  TEXT PRIMARY KEY,
+                        huella       TEXT NOT NULL,
+                        sujeto       TEXT NOT NULL,
+                        fijado       TEXT NOT NULL
+                    ) STRICT""");
+                tabla_certificados = true;
+            }catch(SQLException e){
+                conn.close();
+                throw e;
+            }
+        }
+        return conn;
     }
 
     //------------------------------------------------------------------------------------------------------------------------------------
@@ -24,11 +42,15 @@ public class ConsultasRegistry{
     //O SE GUARDAN LAS DOS COSAS O NINGUNA
     //TRUE: DADA DE ALTA
     //FALSE: YA ESTABA REGISTRADA (LA CLAVE PRIMARIA id YA EXISTE)
-    public boolean alta(String id, String ubicacion, String secreto_hash, String token_hash, String emitido, String caduca) throws SQLException{
+    //huella Y sujeto: EL CERTIFICADO DE LA ESTACION (EXTRA), O NULL SI SE DA DE ALTA SIN CERTIFICADO
+    public boolean alta(String id, String ubicacion, String secreto_hash, String token_hash, String emitido, String caduca,
+                        String huella, String sujeto) throws SQLException{
         try(Connection conn = conectar()){
             conn.setAutoCommit(false);
             try(PreparedStatement ps = conn.prepareStatement("INSERT INTO estaciones (id, ubicacion) VALUES (?, ?)");
-                PreparedStatement ps2 = conn.prepareStatement("INSERT OR REPLACE INTO credenciales (id_estacion, secreto_hash, token_hash, token_emitido, token_caduca) VALUES (?, ?, ?, ?, ?)")){
+                PreparedStatement ps2 = conn.prepareStatement("INSERT OR REPLACE INTO credenciales (id_estacion, secreto_hash, token_hash, token_emitido, token_caduca) VALUES (?, ?, ?, ?, ?)");
+                PreparedStatement ps3 = conn.prepareStatement("INSERT OR REPLACE INTO certificados_ws (id_estacion, huella, sujeto, fijado) VALUES (?, ?, ?, ?)");
+                PreparedStatement ps4 = conn.prepareStatement("DELETE FROM certificados_ws WHERE id_estacion = ?")){
                 ps.setString(1, id);
                 ps.setString(2, ubicacion);
                 ps.executeUpdate();
@@ -39,6 +61,17 @@ public class ConsultasRegistry{
                 ps2.setString(4, emitido);
                 ps2.setString(5, caduca);
                 ps2.executeUpdate();
+
+                if(huella != null){
+                    ps3.setString(1, id);
+                    ps3.setString(2, huella);
+                    ps3.setString(3, sujeto);
+                    ps3.setString(4, emitido);
+                    ps3.executeUpdate();
+                }else{
+                    ps4.setString(1, id);
+                    ps4.executeUpdate();
+                }
 
                 conn.commit();
                 return true;
@@ -66,6 +99,17 @@ public class ConsultasRegistry{
                     return rs.getString(1);
                 }
                 return null;
+            }
+        }
+    }
+
+    //HUELLA DEL CERTIFICADO FIJADO EN EL ALTA, O NULL SI LA ESTACION SE DIO DE ALTA SIN CERTIFICADO
+    public String huellaCertificado(String id) throws SQLException{
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement("SELECT huella FROM certificados_ws WHERE id_estacion = ?")){
+            ps.setString(1, id);
+            try(ResultSet rs = ps.executeQuery()){
+                return rs.next() ? rs.getString(1) : null;
             }
         }
     }
@@ -104,6 +148,7 @@ public class ConsultasRegistry{
     //FALSE: NO ESTABA REGISTRADA
     public boolean baja(String id) throws SQLException{
         String[] tablas = {"DELETE FROM claves WHERE id_estacion = ?",
+                           "DELETE FROM certificados_ws WHERE id_estacion = ?",
                            "DELETE FROM credenciales WHERE id_estacion = ?",
                            "DELETE FROM riegos_en_curso WHERE id_estacion = ?",
                            "DELETE FROM clima WHERE id_estacion = ?"};

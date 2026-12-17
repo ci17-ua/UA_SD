@@ -12,7 +12,7 @@ La base de datos es el único punto de contacto entre esos módulos: ninguno lla
 - **Tablas `STRICT`** y valores siempre en un `PreparedStatement`, nunca pegados al texto de la consulta.
 - **Fechas:** texto ISO-8601 en UTC, siempre con 3 decimales: `2026-12-11T08:15:30.123Z`. En Java, `EsquemaBD.ahora()`; en SQL, `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`. Como todas tienen el mismo formato, se pueden comparar y ordenar como texto. El Front las pasa a la hora local.
 - **Booleanos:** `INTEGER` con 0 o 1.
-- **Sin claves foráneas:** al dar de baja una estación, WM_Registry borra sus filas de `estaciones`, `credenciales`, `claves`, `riegos_en_curso` y `clima` en una misma transacción.
+- **Sin claves foráneas:** al dar de baja una estación, WM_Registry borra sus filas de `estaciones`, `credenciales`, `certificados_ws`, `claves`, `riegos_en_curso` y `clima` en una misma transacción.
 - **La base de datos de la Release 1 no se migra:** al desplegar la Release 2 se empieza con el volumen vacío y las estaciones se vuelven a dar de alta por el Registry.
 
 ## Quién escribe y quién lee cada tabla
@@ -23,6 +23,7 @@ La base de datos es el único punto de contacto entre esos módulos: ninguno lla
 | `riegos_en_curso` | WM_Central | API_Central |
 | `operarios` | WM_Central | API_Central |
 | `credenciales` | WM_Registry | WM_Central (valida el token), API_Central (solo `token_caduca`) |
+| `certificados_ws` | WM_Registry | WM_Registry |
 | `claves` | WM_Central | WM_Central, API_Central (solo si existe la fila y `creada`, **nunca** `clave`) |
 | `clima` | API_Central (con lo que le envía WM_W) | WM_Central (columna `alerta`), API_Central |
 | `auditoria` | WM_Central, WM_Registry y API_Central | API_Central |
@@ -94,6 +95,20 @@ Las credenciales que entrega WM_Registry. Nunca se guardan el secreto ni el toke
 - WM_Central acepta un `AUTENTICAR#ID#TOKEN` si la estación existe, el SHA-256 del token coincide con `token_hash` y `token_caduca` es posterior a la hora actual.
 - Para el Front, API_Central solo necesita saber si la estación tiene un token y si sigue vigente: `token_caduca > ahora`.
 
+## Tabla `certificados_ws`
+
+El certificado autofirmado con el que se identificó cada estación al darse de alta (TLS mutuo con WM_Registry). Solo la usa WM_Registry, que la crea la primera vez que la necesita: no está en `EsquemaBD` ni en `esquema.sql`, porque los demás módulos no la leen.
+
+| Campo | Tipo | Restricción | Contenido |
+|---|---|---|---|
+| `id_estacion` | TEXT | PRIMARY KEY | Estación |
+| `huella` | TEXT | NOT NULL | SHA-256 del certificado entero, en hexadecimal |
+| `sujeto` | TEXT | NOT NULL | Sujeto del certificado (`CN=WS-01, OU=Estaciones de riego, O=WaterManagement`) |
+| `fijado` | TEXT | NOT NULL | Cuándo se fijó (el alta) |
+
+- En el alta, el CN del certificado tiene que ser el ID que se da de alta. Desde entonces, el token, la consulta y la baja de esa estación exigen el secreto **y además** ese mismo certificado.
+- Una estación dada de alta sin certificado (desde Postman, por ejemplo) no tiene fila y solo necesita el secreto, salvo que el Registry se arranque con `WM_CERTIFICADO_OBLIGATORIO=true`.
+
 ## Tabla `claves`
 
 La clave AES-256 de cada estación, en Base64. La genera WM_Central cuando la estación se autentica y la reutiliza mientras no se revoque. Al revocarla, borra la fila y pone `claves_revocadas = 1` en `estaciones`.
@@ -137,10 +152,11 @@ Códigos de `accion` que se usan:
 
 | Módulo | Código | Nivel | Cuándo |
 |---|---|---|---|
-| WM_Registry | `ALTA` | INFO | Una estación se da de alta (el detalle es su ubicación) |
-| WM_Registry | `ALTA_KO` | AVISO | Alta rechazada: faltan datos, JSON incorrecto o `YA_REGISTRADA` |
+| WM_Registry | `ALTA` | INFO | Una estación se da de alta (el detalle es su ubicación y si trae certificado, con su huella) |
+| WM_Registry | `ALTA_KO` | AVISO | Alta rechazada: faltan datos, JSON incorrecto, `YA_REGISTRADA`, certificado de otra estación o sin certificado si es obligatorio |
 | WM_Registry | `TOKEN_EMITIDO` | INFO | El Registry entrega un token nuevo (el detalle es cuándo caduca) |
 | WM_Registry | `CREDENCIALES_KO` | AVISO | Token, consulta o baja sin cabecera `Authorization` o con el secreto incorrecto |
+| WM_Registry | `CERTIFICADO_KO` | AVISO | Token, consulta o baja de una estación con certificado fijado, sin certificado o con otro distinto |
 | WM_Registry | `BAJA` | AVISO | Una estación se da de baja |
 | WM_Central | `AUTENTICACION_OK` | INFO | Una estación se autentica en el socket TLS (el detalle es su estado) |
 | WM_Central | `AUTENTICACION_KO` | AVISO o ERROR | Autenticación rechazada: `NO_REGISTRADA`, `TOKEN_INVALIDO`, `TOKEN_CADUCADO`, `YA_CONECTADA`, mensaje no válido, conexión sin TLS o error de la BD |
