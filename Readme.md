@@ -42,8 +42,9 @@ Práctica de **Sistemas Distribuidos** (Universidad de Alicante, curso 2026/27):
 | Cifrado de los mensajes | AES-256-GCM con una clave distinta por estación, generada por Central y guardada en la BD, nunca en el código. El ID de la estación va como dato autenticado (AAD) |
 | Clave cambiada | Si una clave cambia en un solo extremo, Central, el Engine y el Front muestran «mensajes no comprensibles». Se recupera cuando la clave vuelve a coincidir. La opción 5 del Engine lo simula |
 | Revocación | La opción 5 del menú de Central borra la clave de una estación, que queda fuera de servicio hasta que su Monitor se vuelve a autenticar (opción 6) |
+| Seguridad de Kafka | La puerta 9092, por la que entran los Engines y los FO, va por SSL con el mismo certificado y pide usuario y contraseña (SASL/PLAIN): `estacion` para los Engines y `operario` para los FO. Con ACL, cada usuario solo puede leer y escribir sus topics: un FO no puede leer la telemetría ni enviar órdenes a una estación. Central entra por la puerta interna (9093), que no sale de la instancia. Se activa en `WM_Central/.env` (ver «Seguridad de Kafka» en el despliegue) |
 | Auditoría | Tabla `auditoria` y ficheros JSONL: fecha, quién, desde qué IP, qué acción y su detalle (`docs/DB.md`) |
-| Secretos fuera del repositorio | `certificados/servidor.p12`, `WM_Central/secretos.env` (contraseña del certificado) y `WM_W/config/apikey.txt` (API key de OpenWeather) están en `.gitignore`. El secreto y el certificado de cada estación se quedan en un volumen de Docker de su PC |
+| Secretos fuera del repositorio | `certificados/servidor.p12`, `WM_Central/secretos.env` (contraseña del certificado y usuarios de Kafka), `WM_WS/secretos.env` y `WM_FO/secretos.env` (usuario y contraseña de Kafka) y `WM_W/config/apikey.txt` (API key de OpenWeather) están en `.gitignore`. El secreto y el certificado de cada estación se quedan en un volumen de Docker de su PC |
 
 ## Tecnologías
 
@@ -53,7 +54,7 @@ Java 25, Maven, sockets TCP y TLS, HTTPS, Apache Kafka 4.3.1, SQLite, Node.js, D
 
 ### Nube (AWS EC2)
 
-En la instancia, con el repositorio clonado, se copian una vez a mano los dos ficheros que no están en GitHub: `certificados/servidor.p12` y `WM_Central/secretos.env`, con la línea `WM_KEYSTORE_PASSWORD=...` (ver `certificados/LEEME.md`). La IP elástica va en `WM_Central/.env`. El grupo de seguridad tiene que tener abiertos los puertos 9090, 9092, 8443, 8081 y 3000.
+En la instancia, con el repositorio clonado, se copian una vez a mano los dos ficheros que no están en GitHub: `certificados/servidor.p12` y `WM_Central/secretos.env`, con la línea `WM_KEYSTORE_PASSWORD=...` (ver `certificados/LEEME.md`) y, si está activada la seguridad de Kafka, sus tres líneas (ver «Seguridad de Kafka»). La IP elástica va en `WM_Central/.env`. El grupo de seguridad tiene que tener abiertos los puertos 9090, 9092, 8443, 8081 y 3000.
 
 ```
 cd WM_Central
@@ -76,7 +77,7 @@ docker compose run --rm --build wm-w
 ```
 
 - `up -d` lanza los 20 operarios, que leen sus peticiones de `WM_FO/peticiones/`. `run --rm fo-menu` lanza uno más (OP99) con menú.
-- La dirección de Kafka va en `WM_FO/.env` y la de API_Central en `WM_W/.env`.
+- La dirección de Kafka va en `WM_FO/.env` y la de API_Central en `WM_W/.env`. Con la seguridad de Kafka activada, el usuario y la contraseña van en `WM_FO/secretos.env`.
 - WM_W lee las ciudades de `WM_W/config/ciudades.txt`, que se pueden cambiar en marcha desde su menú. El API key se pone con la opción 4 o en `WM_W/config/apikey.txt`.
 
 ### PC 2 del laboratorio: estaciones
@@ -89,8 +90,36 @@ docker attach monitor-ws01
 ```
 
 - `up -d` lanza las 20 estaciones (un Monitor y un Engine cada una). Cada Monitor se da de alta solo en el Registry la primera vez y guarda su secreto en un volumen.
-- Las direcciones de Central, Kafka y el Registry van en `WM_WS/.env`.
+- Las direcciones de Central, Kafka y el Registry van en `WM_WS/.env`. Con la seguridad de Kafka activada, el usuario y la contraseña van en `WM_WS/secretos.env`.
 - `docker attach` abre el menú de un Monitor o de un Engine.
+
+### Seguridad de Kafka
+
+Se activa con estas dos líneas de `WM_Central/.env`. Comentadas, la puerta 9092 va sin seguridad, como en la Release 1:
+
+```
+KAFKA_PROTOCOLO_EXTERNO=SASL_SSL
+KAFKA_AUTORIZADOR=org.apache.kafka.metadata.authorizer.StandardAuthorizer
+```
+
+Activada, hacen falta tres ficheros que no están en GitHub:
+
+| Fichero | Dónde | Líneas |
+|---|---|---|
+| `WM_Central/secretos.env` | Instancia | `KAFKA_SSL_KEYSTORE_PASSWORD` y `KAFKA_SSL_KEY_PASSWORD` (la contraseña de `servidor.p12`) y `KAFKA_LISTENER_NAME_EXTERNO_PLAIN_SASL_JAAS_CONFIG` con los dos usuarios |
+| `WM_WS/secretos.env` | PC de las estaciones | `WM_KAFKA_USUARIO=estacion` y `WM_KAFKA_CLAVE=` su contraseña |
+| `WM_FO/secretos.env` | PC de los operarios | `WM_KAFKA_USUARIO=operario` y `WM_KAFKA_CLAVE=` su contraseña |
+
+La línea de los usuarios, en `WM_Central/secretos.env`:
+
+```
+KAFKA_LISTENER_NAME_EXTERNO_PLAIN_SASL_JAAS_CONFIG=org.apache.kafka.common.security.plain.PlainLoginModule required user_estacion="..." user_operario="...";
+```
+
+- Las contraseñas, solo con letras y números, y sin comillas en `WM_WS` y `WM_FO`.
+- `kafka-topics` crea las ACL al arrancar y las muestra: `docker logs kafka-topics`.
+- Los compose y los scripts `lanzar_*.ps1` de `WM_WS` y `WM_FO` usan `secretos.env` si existe. Al arrancar, cada Engine y cada FO muestra si entra a Kafka con seguridad o sin ella.
+- Los compose de `WM_WS` y `WM_FO` necesitan Docker Compose 2.24 o posterior (`docker compose version`).
 
 ### Todo en un PC (pruebas)
 

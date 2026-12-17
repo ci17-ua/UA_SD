@@ -17,8 +17,14 @@ x-fo: &fo
   image: wm-fo
   environment:
     JAVA_TOOL_OPTIONS: "-Xmx128m -XX:+UseSerialGC"
+    WM_KAFKA_CA: /certificados/servidor.crt    # EXTRA: certificado en el que confia para Kafka con SASL_SSL
+  # EXTRA: WM_KAFKA_USUARIO=operario Y WM_KAFKA_CLAVE. SI NO EXISTE EL FICHERO, KAFKA VA SIN SEGURIDAD COMO ANTES
+  env_file:
+    - path: secretos.env
+      required: false
   volumes:
     - ./peticiones:/peticiones      # la carpeta peticiones de este PC, montada dentro
+    - ../certificados/servidor.crt:/certificados/servidor.crt:ro
 
 services:
 

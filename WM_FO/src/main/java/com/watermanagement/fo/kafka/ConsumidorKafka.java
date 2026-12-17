@@ -7,6 +7,7 @@ import java.util.Properties;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.serialization.StringDeserializer;
 
 //CONSUMIDOR DE KAFKA. ES IGUAL EN CENTRAL, ENGINE Y FO: SOLO CAMBIA LA LINEA package
@@ -21,6 +22,9 @@ public class ConsumidorKafka{
     //ES volatile PORQUE LO LEE OTRO HILO (EL ENGINE LO USA PARA NO RESPONDER OK A SALUD ANTES DE TIEMPO)
     public volatile boolean listo;
 
+    //ULTIMO ERROR AL LEER (PARA AVISAR SOLO CUANDO CAMBIA)
+    private String error_poll = null;
+
     public ConsumidorKafka(String servidor_kafka, String grupo, List<String> topics){
         Properties props = new Properties();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, servidor_kafka);
@@ -32,6 +36,8 @@ public class ConsumidorKafka{
         //CON UN GRUPO YA USADO, KAFKA SIGUE DONDE SE QUEDO
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
 
+        //EXTRA: SASL_SSL SI ESTA CONFIGURADO (WM_KAFKA_USUARIO Y WM_KAFKA_CLAVE)
+        SeguridadKafka.aplicar(props);
         consumidor = new KafkaConsumer<>(props);
         consumidor.subscribe(topics);
         listo = false;
@@ -40,7 +46,27 @@ public class ConsumidorKafka{
     //ESPERA HASTA MEDIO SEGUNDO A QUE LLEGUEN MENSAJES Y LOS DEVUELVE (PUEDEN SER 0)
     //SI KAFKA NO ESTA, NO LANZA EXCEPCION: SIMPLEMENTE NO DEVUELVE NADA
     public ConsumerRecords<String, String> recibir(){
-        ConsumerRecords<String, String> mensajes = consumidor.poll(Duration.ofMillis(500));
+        ConsumerRecords<String, String> mensajes;
+        try{
+            mensajes = consumidor.poll(Duration.ofMillis(500));
+            if(error_poll != null){
+                System.out.println("KAFKA VUELVE A RESPONDER");
+                error_poll = null;
+            }
+        }catch(KafkaException e){
+            //USUARIO O CONTRASEÑA INCORRECTOS, SIN PERMISO (ACL) O CERTIFICADO QUE NO ES EL NUESTRO: SE AVISA UNA VEZ Y SE REINTENTA
+            //(ANTES EL HILO QUE LEE MORIA CON LA EXCEPCION Y NO SE VOLVIA A LEER NADA)
+            if(!e.toString().equals(error_poll)){
+                System.err.println("NO SE PUEDE LEER DE KAFKA: " + e.toString());
+                error_poll = e.toString();
+            }
+            try{
+                Thread.sleep(2000);
+            }catch(InterruptedException ex){
+                Thread.currentThread().interrupt();
+            }
+            return ConsumerRecords.empty();
+        }
         if(!listo && !consumidor.assignment().isEmpty()){
             listo = true;
         }
@@ -52,4 +78,4 @@ public class ConsumidorKafka{
     public void cerrar(){
         consumidor.close();
     }
-}
+}

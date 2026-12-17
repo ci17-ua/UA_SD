@@ -6,6 +6,7 @@
 # API_Central:          http://<IP_elastica>:8081/api/estado
 # Front (panel publico): http://<IP_elastica>:3000
 # (los puertos 9090, 9092, 8443, 8081 y 3000 tienen que estar abiertos en el grupo de seguridad de la instancia)
+# EXTRA: seguridad de Kafka (SSL + SASL + ACL) en el 9092: se activa en .env (KAFKA_PROTOCOLO_EXTERNO y KAFKA_AUTORIZADOR)
 # Para usar el menu de Central:
 #   docker attach central        (salir sin pararlo: Ctrl+P y despues Ctrl+Q)
 # La direccion por la que los PCs del laboratorio llegan a Kafka va en el fichero .env
@@ -29,7 +30,9 @@ services:
       KAFKA_LISTENERS: INTERNO://:9093,EXTERNO://:9092,CONTROLLER://localhost:9094
       # Lo que Kafka le dice a cada cliente que use a partir de la primera conexion
       KAFKA_ADVERTISED_LISTENERS: INTERNO://kafka:9093,EXTERNO://${KAFKA_HOST_PUBLICO:?Falta KAFKA_HOST_PUBLICO en el fichero .env}:${KAFKA_PUERTO_PUBLICO:-9092}
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNO:PLAINTEXT,EXTERNO:PLAINTEXT,CONTROLLER:PLAINTEXT
+      # EXTRA (SEGURIDAD DE KAFKA): LA PUERTA EXTERNA PASA A SASL_SSL SI EN .env ESTA KAFKA_PROTOCOLO_EXTERNO=SASL_SSL
+      # (SI NO, PLAINTEXT COMO ANTES). LA INTERNA (CENTRAL) Y LA DEL CONTROLADOR NO SALEN DE ESTA MAQUINA: SIGUEN EN PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNO:PLAINTEXT,EXTERNO:${KAFKA_PROTOCOLO_EXTERNO:-PLAINTEXT},CONTROLLER:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNO
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9094
@@ -43,8 +46,22 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       # Los mensajes y lo que lleva leido cada grupo, en un volumen: sobreviven a recrear el contenedor
       KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # ---- EXTRA: SEGURIDAD DE KAFKA (SOLO HACE ALGO CON KAFKA_PROTOCOLO_EXTERNO=SASL_SSL Y KAFKA_AUTORIZADOR EN .env) ----
+      # SSL: EL MISMO CERTIFICADO DE LA NUBE QUE EL REGISTRY Y CENTRAL (SUS CONTRASEÑAS VAN EN secretos.env)
+      KAFKA_SSL_KEYSTORE_LOCATION: /certificados/servidor.p12
+      KAFKA_SSL_KEYSTORE_TYPE: PKCS12
+      # SASL/PLAIN: USUARIO Y CONTRASEÑA (LOS USUARIOS estacion Y operario VAN EN secretos.env)
+      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN
+      # ACL: CADA USUARIO SOLO SUS TOPICS (LAS CREA kafka-topics). LO QUE ENTRA POR LA PUERTA INTERNA (CENTRAL) NO TIENE
+      # USUARIO (ANONYMOUS) Y PUEDE CON TODO: ESA PUERTA NO SE PUBLICA FUERA DE ESTA MAQUINA
+      KAFKA_AUTHORIZER_CLASS_NAME: ${KAFKA_AUTORIZADOR:-}
+      KAFKA_SUPER_USERS: User:ANONYMOUS
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+    env_file:
+      - secretos.env                # KAFKA_SSL_KEYSTORE_PASSWORD, KAFKA_SSL_KEY_PASSWORD Y LOS USUARIOS SASL (EXTRA)
     volumes:
       - kafka-datos:/var/lib/kafka/data
+      - ../certificados/servidor.p12:/certificados/servidor.p12:ro
 
   # ---------- CREACION DE LOS TOPICS ----------
   # Contenedor de un solo uso: espera a que Kafka responda, crea los 5 topics si no existen y termina.
@@ -52,6 +69,8 @@ services:
     image: apache/kafka:4.3.1
     container_name: kafka-topics
     restart: "no"
+    environment:
+      KAFKA_AUTORIZADOR: ${KAFKA_AUTORIZADOR:-}   # EXTRA: SI ESTA, ADEMAS CREA LAS ACL
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -68,6 +87,20 @@ services:
         /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9093 --alter --entity-type topics --entity-name telemetria-ws --add-config message.timestamp.type=LogAppendTime
         echo "Topics creados:"
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9093 --list
+        # EXTRA: ACL. estacion (ENGINES) SOLO LEE SUS ORDENES Y ESCRIBE SU TELEMETRIA; operario (FO) SOLO ESCRIBE PETICIONES Y LEE
+        # SUS RESPUESTAS Y EL ESTADO. NINGUNO PUEDE LEER NI ESCRIBIR LOS TOPICS DEL OTRO
+        if [ -n "$$KAFKA_AUTORIZADOR" ]; then
+          ACL="/opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9093 --add"
+          $$ACL --allow-principal User:estacion --operation Read --topic ordenes-ws
+          $$ACL --allow-principal User:estacion --operation Write --topic telemetria-ws
+          $$ACL --allow-principal User:estacion --operation Read --group ws- --resource-pattern-type prefixed
+          $$ACL --allow-principal User:operario --operation Write --topic peticiones-riego
+          $$ACL --allow-principal User:operario --operation Read --topic respuestas-fo --topic estado-estaciones
+          $$ACL --allow-principal User:operario --operation Read --group fo- --resource-pattern-type prefixed
+          $$ACL --allow-principal User:estacion --allow-principal User:operario --operation IdempotentWrite --cluster
+          echo "ACL creadas:"
+          /opt/kafka/bin/kafka-acls.sh --bootstrap-server kafka:9093 --list
+        fi
 
   # ---------- WM_CENTRAL ----------
   central:

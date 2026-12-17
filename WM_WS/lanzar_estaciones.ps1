@@ -14,6 +14,8 @@ Se lanza desde esta carpeta (WM_WS). Las direcciones se leen del fichero .env (C
 Y REGISTRY_URL). RELEASE 2: cada Monitor se da de alta solo en WM_Registry la primera vez (confiando en ..\certificados\servidor.crt)
 y guarda su secreto en el volumen wm_ws_secretos-monitores, el mismo que usa el docker-compose.yml: da igual lanzar una estacion
 con el compose o con este script
+EXTRA (seguridad de Kafka): si en esta carpeta esta secretos.env (WM_KAFKA_USUARIO y WM_KAFKA_CLAVE), cada Engine entra a Kafka
+con usuario y contrasena por SSL, igual que con el docker-compose.yml. Sin el fichero, Kafka va sin seguridad como en la Release 1
 Las ubicaciones son las del docker-compose.yml (WS-21 en adelante: "Parque WS-21"...)
 No compila nada: necesita las imagenes wm-ws-monitor y wm-ws-engine ya construidas (docker compose build monitor-ws01 engine-ws01)
 o cargadas (docker load -i wm-imagenes.tar)
@@ -71,6 +73,8 @@ $VOLUMEN = "wm_ws_riegos"    #FICHEROS riego-<ID>.txt DE LOS ENGINES (EL RIEGO A
 $VOLUMEN_SECRETOS = "wm_ws_secretos-monitores"    #FICHEROS secreto-<ID>.txt DE LOS MONITORS (SU ALTA EN WM_Registry)
 #CERTIFICADO DE LA NUBE EN EL QUE CONFIAN LOS MONITORS (HTTPS CON EL REGISTRY Y TLS CON CENTRAL)
 $CERTIFICADO = Join-Path (Split-Path $PSScriptRoot -Parent) "certificados\servidor.crt"
+#EXTRA: USUARIO Y CONTRASENA DE KAFKA DE LOS ENGINES (NO ESTA EN GITHUB). SI NO EXISTE, KAFKA VA SIN SEGURIDAD
+$SECRETOS = Join-Path $PSScriptRoot "secretos.env"
 $SCRIPT = Split-Path -Leaf $PSCommandPath
 
 #SI ESTA TERMINAL NO ENCUENTRA docker (WINDOWS TERMINAL ABIERTO ANTES DE INSTALAR DOCKER DESKTOP: SUS PESTANAS NUEVAS
@@ -362,6 +366,11 @@ function EstacionAqui([int]$n, [string]$pieza){
         LanzarAqui $monitor $IMAGEN_MONITOR $opciones $argumentos ("-Solo $n -Pieza monitor" + $EXTRA)
     }else{
         $opciones = @("--network", $RED, "-v", "${VOLUMEN}:/data", "-e", "JAVA_TOOL_OPTIONS=-Xmx128m -XX:+UseSerialGC") + $variables
+        #EXTRA: SASL_SSL CON KAFKA (LO MISMO QUE env_file Y WM_KAFKA_CA EN EL docker-compose.yml)
+        if(Test-Path $SECRETOS){
+            $opciones += @("--env-file", $SECRETOS, "-e", "WM_KAFKA_CA=/certificados/servidor.crt",
+                           "-v", "${CERTIFICADO}:/certificados/servidor.crt:ro")
+        }
         #IP_kafka puerto_kafka IP_monitor puerto_monitor (LA IP FIJA DE SU MONITOR: SI EL MONITOR NO ESTA, EL ENGINE REINTENTA)
         $argumentos = @($KafkaHost, $KafkaPuerto, (IpMonitor $n), "5000")
         LanzarAqui $engine $IMAGEN_ENGINE $opciones $argumentos ("-Solo $n -Pieza engine" + $EXTRA)
@@ -426,6 +435,7 @@ if(-not $Simular){
 
 $total = $Hasta - $Desde + 1
 Write-Host "CENTRAL: ${CentralHost}:$CentralPuerto   KAFKA: ${KafkaHost}:$KafkaPuerto   REGISTRY: $RegistryUrl"
+if(Test-Path $SECRETOS){ Write-Host "KAFKA CON SEGURIDAD (SASL_SSL): USUARIO Y CONTRASENA DE secretos.env" }else{ Write-Host "KAFKA SIN SEGURIDAD: NO HAY secretos.env EN ESTA CARPETA" }
 if($USAR_WT){
     Write-Host "SE ABREN $total PESTANAS EN LA VENTANA 'estaciones' DE WINDOWS TERMINAL ($Pieza)"
 }else{

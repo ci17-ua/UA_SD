@@ -28,6 +28,8 @@ public class ProductorKafka{
         props.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 5000);
         props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 15000);
 
+        //EXTRA: SASL_SSL SI ESTA CONFIGURADO (WM_KAFKA_USUARIO Y WM_KAFKA_CLAVE)
+        SeguridadKafka.aplicar(props);
         productor = new KafkaProducer<>(props);
     }
 
@@ -52,4 +54,4 @@ public class ProductorKafka{
     public void cerrar(){
         productor.close(Duration.ofSeconds(5));
     }
-}
+}

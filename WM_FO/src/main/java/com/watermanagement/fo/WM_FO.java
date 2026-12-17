@@ -72,6 +72,8 @@ public class WM_FO{
         //SI KAFKA NO RESPONDE, SE DEJA DE ESPERAR A LOS 15 SEGUNDOS
         props.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, (int) MAX_SIN_RESPUESTA);
         props.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, 5000);
+        //EXTRA: SASL_SSL SI ESTA CONFIGURADO (WM_KAFKA_USUARIO Y WM_KAFKA_CLAVE)
+        com.watermanagement.fo.kafka.SeguridadKafka.aplicar(props);
 
         System.out.println("COMPROBANDO QUE NO HAYA OTRO OPERARIO " + id_operario + " CONECTADO...");
 
@@ -457,4 +459,4 @@ public class WM_FO{
         cerrar();
         System.exit(0);
     }
-}
+}

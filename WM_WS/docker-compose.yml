@@ -34,8 +34,14 @@ x-engine: &engine
   environment:
     JAVA_TOOL_OPTIONS: "-Xmx128m -XX:+UseSerialGC"
     WM_TRAMAS_ERROR: ${WM_TRAMAS_ERROR:-0}
+    WM_KAFKA_CA: /certificados/servidor.crt    # EXTRA: certificado en el que confia para Kafka con SASL_SSL
+  # EXTRA: WM_KAFKA_USUARIO=estacion Y WM_KAFKA_CLAVE. SI NO EXISTE EL FICHERO, KAFKA VA SIN SEGURIDAD COMO ANTES
+  env_file:
+    - path: secretos.env
+      required: false
   volumes:
     - riegos:/data                  # WM_RIEGO_DIR=/data (lo fija el Dockerfile): riego-<ID>.txt de cada Engine
+    - ../certificados/servidor.crt:/certificados/servidor.crt:ro
   stdin_open: true                  # el Engine tiene menu: hace falta para docker attach
   tty: true
 
@@ -304,4 +310,4 @@ services:
 # UN SOLO VOLUMEN PARA LOS FICHEROS riego-<ID>.txt DE TODOS LOS ENGINES (EL ID VA EN EL NOMBRE)
 volumes:
   riegos:
-  secretos-monitores:
+  secretos-monitores:

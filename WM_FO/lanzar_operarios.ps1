@@ -6,6 +6,9 @@ Equivale a abrir una terminal por operario y escribir en cada una:
 
 Se lanza desde esta carpeta (WM_FO). La direccion de Kafka se lee del fichero .env (KAFKA_HOST y KAFKA_PUERTO)
 No compila nada: necesita la imagen wm-fo ya cargada (docker load -i wm-imagenes.tar)
+EXTRA (seguridad de Kafka): si en esta carpeta esta secretos.env (WM_KAFKA_USUARIO y WM_KAFKA_CLAVE), cada operario entra a Kafka
+con usuario y contrasena por SSL, confiando en ..\certificados\servidor.crt, igual que con el docker-compose.yml.
+Sin el fichero, Kafka va sin seguridad como en la Release 1
 
 USO
   powershell -ExecutionPolicy Bypass -File .\lanzar_operarios.ps1                        OP01..OP20 con menu
@@ -44,6 +47,9 @@ param(
 
 $IMAGEN = "wm-fo"
 $SCRIPT = Split-Path -Leaf $PSCommandPath
+#EXTRA: USUARIO Y CONTRASENA DE KAFKA DE LOS OPERARIOS (NO ESTA EN GITHUB) Y CERTIFICADO DE LA NUBE EN EL QUE SE CONFIA
+$SECRETOS = Join-Path $PSScriptRoot "secretos.env"
+$CERTIFICADO = Join-Path (Split-Path $PSScriptRoot -Parent) "certificados\servidor.crt"
 
 #========================================================================================================================
 #AUXILIARES (IGUALES EN lanzar_estaciones.ps1)
@@ -216,6 +222,10 @@ if(-not $KafkaHost -or -not $KafkaPuerto){
     Write-Host "FALTA LA DIRECCION DE KAFKA: PONLA EN .env (KAFKA_HOST Y KAFKA_PUERTO) O USA -KafkaHost Y -KafkaPuerto" -ForegroundColor Red
     return
 }
+if((Test-Path $SECRETOS) -and -not (Test-Path $CERTIFICADO)){
+    Write-Host "NO ESTA EL CERTIFICADO $CERTIFICADO: SIN EL, LOS OPERARIOS NO PUEDEN ENTRAR A KAFKA CON SEGURIDAD" -ForegroundColor Red
+    return
+}
 
 #LO QUE SE PASA A CADA TERMINAL NUEVA, ADEMAS DE SU NUMERO
 $EXTRA = " -KafkaHost $KafkaHost -KafkaPuerto $KafkaPuerto"
@@ -231,6 +241,11 @@ function OperarioAqui([int]$n){
 
     #LA MISMA MEMORIA QUE EN EL docker-compose.yml
     $opciones = @("-e", "JAVA_TOOL_OPTIONS=-Xmx128m -XX:+UseSerialGC")
+    #EXTRA: SASL_SSL CON KAFKA (LO MISMO QUE env_file Y WM_KAFKA_CA EN EL docker-compose.yml)
+    if(Test-Path $SECRETOS){
+        $opciones += @("--env-file", $SECRETOS, "-e", "WM_KAFKA_CA=/certificados/servidor.crt",
+                       "-v", "${CERTIFICADO}:/certificados/servidor.crt:ro")
+    }
     #IP_kafka puerto_kafka ID_operario [fichero_peticiones]
     $argumentos = @($KafkaHost, $KafkaPuerto, $id_operario)
 
@@ -290,6 +305,7 @@ if(-not $Simular){
 
 $total = $Hasta - $Desde + 1
 Write-Host "KAFKA: ${KafkaHost}:$KafkaPuerto"
+if(Test-Path $SECRETOS){ Write-Host "KAFKA CON SEGURIDAD (SASL_SSL): USUARIO Y CONTRASENA DE secretos.env" }else{ Write-Host "KAFKA SIN SEGURIDAD: NO HAY secretos.env EN ESTA CARPETA" }
 if($Fichero){ Write-Host "MODO: FICHERO (peticiones\opXX.txt)" }else{ Write-Host "MODO: MENU" }
 if($USAR_WT){
     Write-Host "SE ABREN $total PESTANAS EN LA VENTANA 'operarios' DE WINDOWS TERMINAL"
