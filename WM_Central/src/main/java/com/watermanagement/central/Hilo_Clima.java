@@ -1,6 +1,9 @@
 package com.watermanagement.central;
 
 import java.sql.SQLException;
+import java.text.Normalizer;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 
 import com.watermanagement.central.auditoria.Auditoria;
@@ -13,9 +16,20 @@ import com.watermanagement.central.kafka.ProductorKafka;
 //  - EMPIEZA: LA ESTACION QUEDA FUERA DE SERVICIO (SI ESTA REGANDO, AL TERMINAR EL RIEGO) Y SE ENVIA ALERTA_CLIMA AL ENGINE
 //  - TERMINA: LA ESTACION VUELVE A DISPONIBLE (SI NO HAY OTRO MOTIVO) Y SE ENVIA FIN_ALERTA AL ENGINE
 //SI LA BD NO RESPONDE O WM_W SE CAE, CADA ESTACION SE QUEDA CON LA ULTIMA SITUACION CONOCIDA: EL RIEGO SIGUE FUNCIONANDO
+//ADEMAS VIGILA SI WM_W SIGUE VIVO Y SI PUEDE CONSULTAR OPENWEATHER (TABLA sistema) Y LO AVISA CUANDO CAMBIA:
+//  "IMPOSIBLE ACCEDER AL CLIMA. CONEXION CON OPENWEATHER NO DISPONIBLE", "WM_W NO RESPONDE" Y SUS RESTAURACIONES
 public class Hilo_Clima extends Thread{
 
     public static final long CADA_LECTURA = 1000;
+
+    //SEGUNDOS SIN SABER NADA DE WM_W PARA DARLO POR CAIDO (CONSULTA CADA 4: TRES CICLOS. EL MISMO LIMITE QUE API_Central)
+    public static final int WMW_SIN_LATIDO = 12;
+
+    //ESTADO DEL SERVICIO DE CLIMA PARA LA OPCION 1 DEL MENU (LO ESCRIBE ESTE HILO, LO LEE EL MENU)
+    public static volatile String texto_servicio = "SIN DATOS TODAVIA";
+
+    //ULTIMO ESTADO AVISADO: "SIN_DATOS", "WMW_CAIDO", "OK" O "ERROR:<detalle>". NULL AL ARRANCAR
+    public String servicio_avisado = null;
 
     public Map<String, Estacion> registro;
     public ProductorKafka productor;
@@ -55,6 +69,7 @@ public class Hilo_Clima extends Thread{
                     for(Estacion e : registro.values()){
                         revisar(e, clima.get(e.idEstacion));
                     }
+                    revisarServicio();
                 }
 
                 Thread.sleep(CADA_LECTURA);
@@ -108,6 +123,90 @@ public class Hilo_Clima extends Thread{
                 System.out.println("ORDEN FIN_ALERTA ENVIADA A " + e.idEstacion);
             }
         }
+    }
+
+    //ESTADO DE WM_W Y DE OPENWEATHER: SE MUESTRA SOLO CUANDO CAMBIA (Y AL ARRANCAR)
+    //LA CAIDA Y LA VUELTA DE WM_W SE AUDITAN AQUI; LOS ERRORES DE OPENWEATHER YA LOS AUDITA API_Central
+    public void revisarServicio(){
+        DatabaseManager.EstadoClima estado;
+        try{
+            estado = dbmg.leerEstadoClima();
+        }catch(SQLException e){
+            return;   //EL FALLO DE LA BD YA SE HA AVISADO AL LEER LAS ALERTAS
+        }
+
+        String actual;
+        String detalle = null;
+        if(estado.latido_wmw == null){
+            actual = "SIN_DATOS";
+        }else if(!vivo(estado.latido_wmw)){
+            actual = "WMW_CAIDO";
+        }else if(estado.openweather != null && !estado.openweather.equals("OK")){
+            detalle = sinTildes(estado.openweather).toUpperCase(Locale.ROOT);
+            actual = "ERROR:" + detalle;
+        }else{
+            actual = "OK";
+        }
+
+        if(actual.equals(servicio_avisado)){
+            return;
+        }
+        String anterior = servicio_avisado;
+        servicio_avisado = actual;
+
+        switch(actual){
+            case "SIN_DATOS":
+                texto_servicio = "WM_W TODAVIA NO HA ENVIADO NADA";
+                System.out.println("CLIMA: WM_W TODAVIA NO HA ENVIADO NADA. NO SE ESTA VIGILANDO EL CLIMA");
+            break;
+
+            case "WMW_CAIDO":
+                texto_servicio = "WM_W NO RESPONDE (SE MANTIENEN LAS ULTIMAS ALERTAS)";
+                System.out.println("WM_W NO RESPONDE: NO SE ESTA VIGILANDO EL CLIMA. LAS ESTACIONES SE QUEDAN CON LA ULTIMA ALERTA CONOCIDA");
+                if(anterior != null){
+                    Auditoria.registrar("CENTRAL", null, "WM_W_NO_RESPONDE", Auditoria.AVISO, "SIN NOTICIAS DE WM_W EN " + WMW_SIN_LATIDO + " SEGUNDOS");
+                }
+            break;
+
+            case "OK":
+                texto_servicio = "WM_W Y OPENWEATHER FUNCIONANDO";
+                if(anterior == null || anterior.equals("SIN_DATOS")){
+                    System.out.println("CLIMA: WM_W Y OPENWEATHER FUNCIONANDO");
+                }else if(anterior.equals("WMW_CAIDO")){
+                    System.out.println("WM_W VUELVE A RESPONDER: SE VIGILA DE NUEVO EL CLIMA");
+                    Auditoria.registrar("CENTRAL", null, "WM_W_RESTAURADO", Auditoria.INFO, null);
+                }else{
+                    System.out.println("CONEXION CON OPENWEATHER RESTABLECIDA: SE VIGILA DE NUEVO EL CLIMA");
+                }
+            break;
+
+            default:
+                //WM_W ESTA VIVO PERO NO PUEDE CONSULTAR OPENWEATHER (SIN RED, API KEY MAL, LIMITE DEL PLAN GRATUITO...)
+                texto_servicio = "IMPOSIBLE ACCEDER AL CLIMA (" + detalle + ")";
+                if(detalle.contains("CONEXION CON OPENWEATHER NO DISPONIBLE")){
+                    System.out.println("IMPOSIBLE ACCEDER AL CLIMA. CONEXION CON OPENWEATHER NO DISPONIBLE");
+                }else{
+                    System.out.println("IMPOSIBLE ACCEDER AL CLIMA. CONEXION CON OPENWEATHER NO DISPONIBLE (" + detalle + ")");
+                }
+                if("WMW_CAIDO".equals(anterior)){
+                    Auditoria.registrar("CENTRAL", null, "WM_W_RESTAURADO", Auditoria.INFO, null);
+                }
+                System.out.println("LAS ESTACIONES SE QUEDAN CON LA ULTIMA ALERTA CONOCIDA");
+        }
+    }
+
+    //TRUE SI EL ULTIMO LATIDO DE WM_W ES DE HACE COMO MUCHO WMW_SIN_LATIDO SEGUNDOS
+    public static boolean vivo(String latido){
+        try{
+            return Duration.between(Instant.parse(latido), Instant.now()).toSeconds() <= WMW_SIN_LATIDO;
+        }catch(Exception e){
+            return false;
+        }
+    }
+
+    //LA TERMINAL DE CENTRAL EN DOCKER NO SIEMPRE MUESTRA BIEN LAS TILDES: "Conexión" -> "Conexion"
+    public static String sinTildes(String texto){
+        return Normalizer.normalize(texto, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
     }
 
     //ALERTA_CLIMA#ID_ESTACION#MOTIVO AL ENGINE DE LA ESTACION

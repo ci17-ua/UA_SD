@@ -257,6 +257,7 @@ public class WM_Central{
 
     //MUESTRA TODAS LAS ESTACIONES ORDENADAS POR ID: UBICACION, ESTADO Y, SI ESTA REGANDO, OPERARIO, CAUDAL Y VOLUMEN
     public static void mostrarEstaciones(Map<String, Estacion> registro){
+        System.out.println("CLIMA: " + Hilo_Clima.texto_servicio);
         if(registro.isEmpty()){
             System.out.println("NO HAY NINGUNA ESTACION REGISTRADA TODAVIA");
             return;

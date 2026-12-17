@@ -310,6 +310,31 @@ public class DatabaseManager{
         return clima;
     }
 
+    //ESTADO DE WM_W Y DE OPENWEATHER, QUE ESCRIBE API_Central EN LA TABLA sistema CON LO QUE LE ENVIA WM_W:
+    //  wm_w_latido: SU COLUMNA actualizado ES LA ULTIMA VEZ QUE WM_W ENVIO ALGO (CADA 4 SEGUNDOS SI ESTA VIVO)
+    //  openweather: "OK" O EL TEXTO DEL ERROR CON EL QUE WM_W NO PUEDE CONSULTAR EL CLIMA
+    public static class EstadoClima{
+        public String latido_wmw;     //NULL SI WM_W NUNCA HA ENVIADO NADA
+        public String openweather;    //NULL SI NO SE SABE
+    }
+
+    public EstadoClima leerEstadoClima() throws SQLException{
+        EstadoClima estado = new EstadoClima();
+        String consulta = "SELECT clave, valor, actualizado FROM sistema WHERE clave IN ('wm_w_latido', 'openweather')";
+        try(Connection conn = conectar();
+            PreparedStatement ps = conn.prepareStatement(consulta);
+            ResultSet rs = ps.executeQuery()){
+            while(rs.next()){
+                if(rs.getString("clave").equals("wm_w_latido")){
+                    estado.latido_wmw = rs.getString("actualizado");
+                }else{
+                    estado.openweather = rs.getString("valor");
+                }
+            }
+        }
+        return estado;
+    }
+
     //------------------------------------------------------------------------------------------------------------------------------------
     //TABLA sistema: central_arranque (AL ARRANCAR) Y central_latido (CADA 2 SEGUNDOS)
     //API_Central MIRA LA COLUMNA actualizado PARA SABER SI CENTRAL SIGUE VIVA
