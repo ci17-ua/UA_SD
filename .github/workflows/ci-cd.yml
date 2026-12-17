@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        modulo: [WM_Central, WM_WS/WS_M, WM_WS/WS_E, WM_FO, API_Central, WM_W]
+        modulo: [WM_Central, WM_WS/WS_M, WM_WS/WS_E, WM_FO, API_Central, WM_W, WM_Registry]
     defaults:
       run:
         working-directory: ${{ matrix.modulo }}
