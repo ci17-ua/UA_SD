@@ -8,10 +8,10 @@ Práctica de **Sistemas Distribuidos** (Universidad de Alicante, curso 2026/27):
 
 | Módulo | Carpeta | Dónde | Qué hace |
 |---|---|---|---|
-| WM_Central | `WM_Central` | Nube | Autentica las estaciones, autoriza los riegos y envía las órdenes. Desde su menú se inician riegos y se bloquean, activan o revocan las claves de las estaciones |
+| WM_Central | `WM_Central` | Nube | Autentica las estaciones, autoriza los riegos y envía las órdenes. Su panel web (HTTPS, puerto 8080) muestra las estaciones con los colores de su estado y desde él, o desde su menú, se inician riegos y se bloquean, activan o revocan las claves de las estaciones |
 | WM_Registry | `WM_Registry` | Nube | API REST por HTTPS para el alta, el token, la consulta y la baja de las estaciones |
 | API_Central | `API_Central` | Nube | API REST con el estado de la red (estaciones, riegos, operarios, clima y auditoría) y entrada de las alertas de WM_W |
-| WM_Front | `WM_Front` | Nube | Panel web público (Node.js). Todo lo que muestra lo pide a API_Central |
+| WM_Front | `WM_Front` | Nube | Panel web público (Node.js), solo de consulta. Todo lo que muestra lo pide a API_Central |
 | Kafka y SQLite | `WM_Central/docker-compose.yml` | Nube | Kafka para los mensajes con las estaciones y los operarios; una BD SQLite compartida por Central, el Registry y API_Central |
 | WM_FO (operario) | `WM_FO` | PC 1 | Pide riegos desde un menú o desde un fichero y sigue su evolución |
 | WM_W | `WM_W` | PC 1 | Consulta OpenWeather cada 4 segundos y notifica a API_Central las alertas de helada o lluvia |
@@ -41,7 +41,8 @@ Práctica de **Sistemas Distribuidos** (Universidad de Alicante, curso 2026/27):
 | Autenticación en Central | Socket TLS con el mismo certificado. La estación envía `AUTENTICAR#ID#TOKEN` y Central le devuelve su clave de cifrado |
 | Cifrado de los mensajes | AES-256-GCM con una clave distinta por estación, generada por Central y guardada en la BD, nunca en el código. El ID de la estación va como dato autenticado (AAD) |
 | Clave cambiada | Si una clave cambia en un solo extremo, Central, el Engine y el Front muestran «mensajes no comprensibles». Se recupera cuando la clave vuelve a coincidir. La opción 5 del Engine lo simula |
-| Revocación | La opción 5 del menú de Central borra la clave de una estación, que queda fuera de servicio hasta que su Monitor se vuelve a autenticar (opción 6) |
+| Panel de Central | El panel que da órdenes va por HTTPS con el mismo certificado y pide usuario (`central`) y contraseña (`WM_PANEL_CLAVE` en `secretos.env`). Una contraseña incorrecta queda en la auditoría (`PANEL_KO`, con la IP). El Front, que es público, solo consulta |
+| Revocación | La opción 5 del menú de Central (o el botón «Revocar claves» de su panel) borra la clave de una estación, que queda fuera de servicio hasta que su Monitor se vuelve a autenticar (opción 6) |
 | Seguridad de Kafka | La puerta 9092, por la que entran los Engines y los FO, va por SSL con el mismo certificado y pide usuario y contraseña (SASL/PLAIN): `estacion` para los Engines y `operario` para los FO. Con ACL, cada usuario solo puede leer y escribir sus topics: un FO no puede leer la telemetría ni enviar órdenes a una estación. Central entra por la puerta interna (9093), que no sale de la instancia. Se activa en `WM_Central/.env` (ver «Seguridad de Kafka» en el despliegue) |
 | Auditoría | Tabla `auditoria` y ficheros JSONL: fecha, quién, desde qué IP, qué acción y su detalle (`docs/DB.md`) |
 | Secretos fuera del repositorio | `certificados/servidor.p12`, `WM_Central/secretos.env` (contraseña del certificado y usuarios de Kafka), `WM_WS/secretos.env` y `WM_FO/secretos.env` (usuario y contraseña de Kafka) y `WM_W/config/apikey.txt` (API key de OpenWeather) están en `.gitignore`. El secreto y el certificado de cada estación se quedan en un volumen de Docker de su PC |
@@ -54,7 +55,7 @@ Java 25, Maven, sockets TCP y TLS, HTTPS, Apache Kafka 4.3.1, SQLite, Node.js, D
 
 ### Nube (AWS EC2)
 
-En la instancia, con el repositorio clonado, se copian una vez a mano los dos ficheros que no están en GitHub: `certificados/servidor.p12` y `WM_Central/secretos.env`, con la línea `WM_KEYSTORE_PASSWORD=...` (ver `certificados/LEEME.md`) y, si está activada la seguridad de Kafka, sus tres líneas (ver «Seguridad de Kafka»). La IP elástica va en `WM_Central/.env`. El grupo de seguridad tiene que tener abiertos los puertos 9090, 9092, 8443, 8081 y 3000.
+En la instancia, con el repositorio clonado, se copian una vez a mano los dos ficheros que no están en GitHub: `certificados/servidor.p12` y `WM_Central/secretos.env`, con las líneas `WM_KEYSTORE_PASSWORD=...` (ver `certificados/LEEME.md`) y `WM_PANEL_CLAVE=...` (contraseña del panel de Central) y, si está activada la seguridad de Kafka, sus tres líneas (ver «Seguridad de Kafka»). La IP elástica va en `WM_Central/.env`. El grupo de seguridad tiene que tener abiertos los puertos 9090, 9092, 8080, 8443, 8081 y 3000.
 
 ```
 cd WM_Central
@@ -63,6 +64,7 @@ docker attach central
 ```
 
 - El compose levanta Kafka, crea los topics y arranca Central, el Registry, API_Central y el Front. Central, el Registry y API_Central montan el mismo volumen con la BD.
+- El panel de Central está en `https://<IP elástica>:8080` (usuario `central`). El navegador avisa del certificado autofirmado.
 - `docker attach central` abre el menú de Central. Para salir sin pararlo: Ctrl+P y después Ctrl+Q.
 
 ### PC 1 del laboratorio: operarios y WM_W

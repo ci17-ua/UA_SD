@@ -164,7 +164,7 @@ Códigos de `accion` que se usan:
 | WM_Central | `DESCONEXION` | AVISO | Se cae el Monitor de una estación, o se da de baja en el Registry |
 | WM_Central | `FUGA` | ERROR | El Engine de una estación no responde bien a su Monitor |
 | WM_Central | `FUGA_RESUELTA` | INFO | La estación se recupera de la fuga o avería |
-| WM_Central | `BLOQUEO` | AVISO | Central bloquea una estación desde su menú |
+| WM_Central | `BLOQUEO` | AVISO | Central bloquea una estación desde su menú o su panel |
 | WM_Central | `ACTIVACION` | INFO | Central la vuelve a activar |
 | WM_Central | `PETICION` | INFO | Llega una petición de riego (de un operario, de Central o manual del Engine) |
 | WM_Central | `PETICION_DENEGADA` | AVISO | Central deniega una petición (el detalle es el motivo) |
@@ -176,7 +176,8 @@ Códigos de `accion` que se usan:
 | WM_Central | `WM_W_RESTAURADO` | INFO | WM_W vuelve a responder |
 | WM_Central | `ERROR_CIFRADO` | ERROR | Central no puede descifrar los mensajes de una estación («mensajes no comprensibles») |
 | WM_Central | `CIFRADO_RESTABLECIDO` | INFO | Los mensajes de esa estación se vuelven a entender |
-| WM_Central | `CLAVES_REVOCADAS` | AVISO | Central revoca las claves de una estación desde su menú |
+| WM_Central | `CLAVES_REVOCADAS` | AVISO | Central revoca las claves de una estación desde su menú o su panel |
+| WM_Central | `PANEL_KO` | AVISO | Usuario o contraseña incorrectos en el panel web de Central (el origen es `PANEL` y la IP la del navegador) |
 | WM_Central | `REVOCACION_CONFIRMADA` | INFO | El Engine confirma que ha borrado su clave |
 | WM_Central | `CLAVES_RENOVADAS` | INFO | La estación se vuelve a autenticar y recibe una clave nueva |
 | API_Central | `ALERTA_CLIMA` | AVISO | WM_W notifica una alerta de helada o lluvia |

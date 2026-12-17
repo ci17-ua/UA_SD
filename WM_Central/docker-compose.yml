@@ -2,10 +2,11 @@
 # PARTE CLOUD (INSTANCIA EC2 DE AWS): KAFKA + WM_CENTRAL (CON SU BBDD SQLITE EN UN VOLUMEN) + WM_Registry + API_Central + FRONT
 # Se lanza desde esta carpeta (WM_Central), igual en la instancia que en tu PC:
 #   docker compose up -d --build
+# Panel de Central:     https://<IP_elastica>:8080      (usuario central y la contraseña WM_PANEL_CLAVE de secretos.env)
 # WM_Registry:          https://<IP_elastica>:8443/api/estaciones
 # API_Central:          http://<IP_elastica>:8081/api/estado
 # Front (panel publico): http://<IP_elastica>:3000
-# (los puertos 9090, 9092, 8443, 8081 y 3000 tienen que estar abiertos en el grupo de seguridad de la instancia)
+# (los puertos 9090, 9092, 8080, 8443, 8081 y 3000 tienen que estar abiertos en el grupo de seguridad de la instancia)
 # EXTRA: seguridad de Kafka (SSL + SASL + ACL) en el 9092: se activa en .env (KAFKA_PROTOCOLO_EXTERNO y KAFKA_AUTORIZADOR)
 # Para usar el menu de Central:
 #   docker attach central        (salir sin pararlo: Ctrl+P y despues Ctrl+Q)
@@ -117,9 +118,10 @@ services:
         condition: service_completed_successfully
     ports:
       - "9090:9090"                 # Monitors de los PCs del laboratorio
-    # puerto_escucha_monitor IP_kafka puerto_kafka (Central esta en este compose: entra a Kafka por INTERNO)
-    # SIN PANEL WEB: EL ESTADO LO ENSEÑA EL FRONT Y LAS ORDENES SE DAN DESDE SU MENU (docker attach central)
-    command: ["9090", "kafka", "9093"]
+      - "8080:8080"                 # Panel de Central (HTTPS, con usuario y contraseña): estado con colores y ordenes
+    # puerto_escucha_monitor IP_kafka puerto_kafka puerto_panel_web (Central esta en este compose: entra a Kafka por INTERNO)
+    # LAS ORDENES SE DAN DESDE EL PANEL DE CENTRAL O DESDE SU MENU (docker attach central). EL FRONT ES PUBLICO Y SOLO CONSULTA
+    command: ["9090", "kafka", "9093", "8080"]
     env_file:
       - secretos.env
     volumes:
