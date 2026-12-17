@@ -2,7 +2,7 @@ package com.watermanagement.central;
 
 import com.watermanagement.central.db.EsquemaBD;
 
-//RIEGO DE UNA ESTACION, VISTO DESDE CENTRAL: LO QUE HACE FALTA PARA CONTESTAR AL OPERARIO, PARA EL PANEL Y PARA LA TABLA riegos_en_curso
+//RIEGO DE UNA ESTACION, VISTO DESDE CENTRAL: LO QUE HACE FALTA PARA CONTESTAR AL OPERARIO, Y PARA LA TABLA riegos_en_curso (QUE ENSEÑA EL FRONT)
 public class Riego {
     public String idPeticion;
     public String idOperario;

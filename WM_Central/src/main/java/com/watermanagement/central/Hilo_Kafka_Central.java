@@ -324,7 +324,7 @@ public class Hilo_Kafka_Central extends Thread{
         }
 
         //EL CAUDAL Y EL VOLUMEN NO SE ESCRIBEN EN LA TERMINAL (CON VARIAS ESTACIONES REGANDO LA LLENARIAN CADA SEGUNDO):
-        //LOS ENSEÑA EL PANEL WEB, QUE LOS LEE DEL RIEGO DE LA ESTACION
+        //LOS ENSEÑA EL FRONT (API_Central LOS LEE DE riegos_en_curso)
     }
 
     //--------------------------------------------------------------------------------------------------------------------------------
@@ -397,7 +397,7 @@ public class Hilo_Kafka_Central extends Thread{
         }
     }
 
-    //CENTRAL (SU MENU O SU PANEL) Y WS (RIEGO MANUAL DEL ENGINE) PIDEN RIEGOS, PERO NO SON OPERARIOS: NO SE GUARDAN EN operarios
+    //CENTRAL (SU MENU) Y WS (RIEGO MANUAL DEL ENGINE) PIDEN RIEGOS, PERO NO SON OPERARIOS: NO SE GUARDAN EN operarios
     public static boolean esOperario(String id_operario){
         return !id_operario.equals("CENTRAL") && !id_operario.equals("WS");
     }

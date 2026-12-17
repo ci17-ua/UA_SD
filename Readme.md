@@ -43,7 +43,7 @@ java -jar target/WM_FO-1.0-SNAPSHOT.jar localhost 9092 OP01
 
 Panel web de Central: `http://localhost:8080`.
 
-Release 2 (API_Central, WM_W y Front; la BD es la misma que la de Central):
+## Release 2 (API_Central, WM_W y Front; la BD es la misma que la de Central):
 
 ```
 WM_DB_PATH=../WM_Central/watermanagement.db java -jar target/API_Central-1.0-SNAPSHOT.jar 8081

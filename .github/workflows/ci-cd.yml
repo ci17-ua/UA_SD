@@ -1,6 +1,6 @@
 # CI/CD DE WATERMANAGEMENT
 #  - CI: CON CADA PUSH SE COMPILAN LOS MODULOS JAVA CON MAVEN (Y SE COMPRUEBA EL FRONT). SI ALGUNO NO COMPILA, LA ACCION FALLA Y NO SE DESPLIEGA
-#  - CD: SI TODO COMPILA Y EL PUSH ES A main, SE ENTRA POR SSH EN LA INSTANCIA EC2 Y SE RELANZA CENTRAL
+#  - CD: SI TODO COMPILA Y EL PUSH ES A main, SE ENTRA POR SSH EN LA INSTANCIA EC2 Y SE RELANZA LA PARTE CLOUD
 #        (git pull + docker compose up -d --build EN WM_Central)
 # EL LEARNER LAB SE APAGA AL TERMINAR CADA SESION: SI LA INSTANCIA ESTA PARADA, EL DESPLIEGUE FALLA.
 # EN ESE CASO SE RELANZA A MANO DESDE LA PESTAÑA Actions (Run workflow) CUANDO EL LABORATORIO ESTE ABIERTO
@@ -103,13 +103,37 @@ jobs:
             docker compose ps
           '
 
-      #EL PANEL WEB TIENE QUE RESPONDER: SI NO, CENTRAL NO HA ARRANCADO BIEN
-      - name: Comprobar el panel web
+      #CENTRAL TIENE QUE ESTAR VIVA: SE PREGUNTA A API_Central, QUE LO SABE POR SU LATIDO EN LA BD (CADA 2 SEGUNDOS)
+      - name: Comprobar Central
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
         run: |
-          curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://$EC2_HOST:8080"
-          echo "PANEL DE CENTRAL FUNCIONANDO EN http://$EC2_HOST:8080"
+          for i in $(seq 1 20); do
+            if curl -fsS "http://$EC2_HOST:8081/api/sistema" | jq -e '.central.viva == true' > /dev/null 2>&1; then
+              echo "CENTRAL FUNCIONANDO"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "CENTRAL NO RESPONDE"
+          exit 1
+
+      #EL REGISTRY TIENE QUE RESPONDER POR HTTPS: UNA ESTACION QUE NO EXISTE DA 404
+      #(-k: AQUI SOLO SE COMPRUEBA QUE ESTA VIVO, NO SE MANDA NINGUN SECRETO)
+      - name: Comprobar WM_Registry
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          for i in $(seq 1 20); do
+            codigo=$(curl -sk -o /dev/null -w "%{http_code}" "https://$EC2_HOST:8443/api/estaciones/CI-COMPROBACION" || true)
+            if [ "$codigo" = "404" ]; then
+              echo "WM_Registry FUNCIONANDO EN https://$EC2_HOST:8443"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "WM_Registry NO RESPONDE (ULTIMO CODIGO: $codigo)"
+          exit 1
 
       #API_Central Y EL FRONT TAMBIEN TIENEN QUE RESPONDER
       - name: Comprobar API_Central y el Front
@@ -118,4 +142,4 @@ jobs:
         run: |
           curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://$EC2_HOST:8081/api/sistema"
           curl -fsS --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://$EC2_HOST:3000"
-          echo "API_Central EN http://$EC2_HOST:8081 Y FRONT EN http://$EC2_HOST:3000"
+          echo "API_Central EN http://$EC2_HOST:8081 Y FRONT EN http://$EC2_HOST:3000"
