@@ -162,17 +162,23 @@ public class ConsultasBD{
     }
 
     //UN RIEGO, CON LOS SEGUNDOS QUE LLEVA (SALEN DE inicio)
+    //NUNCA MAS DE LOS PEDIDOS: EL FIN LLEGA UN INSTANTE DESPUES DEL ULTIMO SEGUNDO Y EL FRONT NO DEBE ENSEÑAR 121 DE 120
     public JSONObject riego(ResultSet rs, Instant ahora, String columna_actualizado) throws SQLException{
         JSONObject r = new JSONObject();
         String inicio = rs.getString("inicio");
+        int duracion = rs.getInt("duracion");
+        long segundos = Math.max(0, Duration.between(fecha(inicio), ahora).toSeconds());
+        if(duracion > 0){
+            segundos = Math.min(segundos, duracion);
+        }
         r.put("id_peticion", rs.getString("id_peticion"));
         r.put("id_operario", rs.getString("id_operario"));
-        r.put("duracion", rs.getInt("duracion"));
+        r.put("duracion", duracion);
         r.put("confirmado", rs.getInt("confirmado") == 1);
         r.put("caudal", rs.getDouble("caudal"));
         r.put("volumen", rs.getDouble("volumen"));
         r.put("inicio", inicio);
-        r.put("segundos", Math.max(0, Duration.between(fecha(inicio), ahora).toSeconds()));
+        r.put("segundos", segundos);
         r.put("actualizado", rs.getString(columna_actualizado));
         return r;
     }
