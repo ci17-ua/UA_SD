@@ -178,3 +178,95 @@
 - Para el Front: una página en Node.js sin dependencias que pida el estado cada segundo, con los mismos colores que el panel de Central, y que avise si API_Central no responde.
 - Prepárame la colección de Postman de API_Central y la documentación de la API, y añade API_Central y el Front al compose de la nube y al CI.
 - ¿Cómo probamos todo sin tener todavía Central ni el Registry de la Release 2? (Con `docs/bd/datos_prueba.sql` y un OpenWeather simulado.)
+
+---
+
+## 15. Plan de la Release 2 y reparto del trabajo (Carlos)
+- Te paso la Release 1 y la carpeta de prácticas con los enunciados y las guías de corrección de las dos releases. Analiza qué pide la Release 2 y prepárame un plan de trabajo por capas, añadiendo funcionalidades completas a la Release 1 hasta llegar a la Release 2. No modifiques el repositorio: explícame cada cambio para que lo aplique yo y no pierda el hilo.
+- ¿Qué hace cada módulo nuevo, con quién se comunica y cómo interactúa con el usuario?
+- ¿En qué lenguaje conviene programar cada módulo? ¿Qué es el Front y cómo se hace si no sé nada de desarrollo web?
+- ¿Qué estructura de carpetas necesitan los módulos nuevos y qué cambia en la de la Release 1?
+- ¿Qué es lo más complejo de implementar en esta práctica?
+- ¿Cómo pido el API key de OpenWeather?
+- Tengo pocos días para trabajar antes de la entrega. Ajusta el plan a ese calendario.
+- ¿Qué dependencias hay entre los módulos? Quiero repartir el trabajo con mi compañero para que lo que haga él no me afecte a mí. ¿Qué porcentaje de trabajo lleva cada uno si yo hago la Release 1, el Registry, la seguridad y el despliegue, y él API_Central, WM_W, el Front y la memoria?
+- Separa el plan de trabajo de las decisiones de diseño: una pestaña con la base de datos y los protocolos de comunicación, con lo de la Release 1 y lo nuevo por separado.
+- Antes de aplicar cada capa, explícame qué hace, por qué y qué cambia en cada fichero.
+
+---
+
+## 16. Base de datos compartida y auditoría (Carlos)
+- Prepárame el diseño de la base de datos que necesita mi compañero para empezar con API_Central sin esperarme: las tablas, quién escribe cada una y unos datos de prueba.
+- ¿Para qué subimos al repositorio los scripts del esquema y de los datos de prueba?
+- ¿Qué tiene que hacer Central para guardar en la base de datos el estado real de las estaciones, los riegos en curso, los operarios y la auditoría?
+- ¿Cómo comparten la misma base de datos SQLite varios procesos en contenedores distintos sin bloquearse?
+- ¿Qué tiene que llevar cada evento de la auditoría para cumplir la guía: fecha, quién, desde dónde, qué acción y su detalle?
+- ¿Se puede saber la IP de un operario sin que el FO la envíe? ¿Hay algún requisito que obligue a que sea el FO quien la mande, si el enunciado dice que el FO no cambia?
+
+---
+
+## 17. Correcciones de la Release 1 (Carlos)
+- Quiero que un operario pueda escribir la ruta de un fichero de peticiones y pedir riegos desde el menú en cualquier momento, sin elegir al arrancar entre modo fichero y modo manual.
+- Cuando un operario se cae y vuelve, solo recibe el resumen del riego. ¿Cómo hacemos que vea también el riego en curso al reconectarse?
+- ¿Qué se escribe en `respuestas-fo` y qué en `telemetria-ws`? ¿Debería leer el operario la telemetría de las estaciones?
+- Si al Monitor o al Engine se le pasa un nombre de host en lugar de una IP y todavía no se resuelve, no reintenta la conexión. ¿Por qué y cómo se arregla?
+
+---
+
+## 18. Clima en Central (Carlos)
+- ¿Cómo se entera Central de las alertas de WM_W si no habla con API_Central? ¿Qué hace con una estación que está regando cuando llega una alerta?
+- ¿Qué pasa con una alerta que llega mientras el Engine está caído o se está reiniciando?
+- La guía pide que Central muestre «Imposible acceder al clima. Conexión con OpenWeather no disponible.». ¿Cómo sabe Central si WM_W sigue vivo y si puede consultar OpenWeather?
+
+---
+
+## 19. WM_Registry y alta de las estaciones (Carlos)
+- ¿Cómo se hace un API REST por HTTPS en Java sin frameworks? ¿Qué rutas y códigos HTTP necesita el Registry para el alta, el token, la consulta y la baja?
+- ¿Qué credenciales entrega el Registry y cómo las guardamos sin que queden en claro en la base de datos? ¿Qué diferencia hay entre el secreto y el token, y por qué tiene que caducar el token?
+- ¿Cómo se genera un certificado autofirmado con `keytool`? ¿Qué es el SAN y por qué tiene que llevar la IP elástica? ¿Qué parte del certificado se puede subir a GitHub y cuál no?
+- ¿Qué opciones necesita el menú del Monitor para darse de alta, conectarse, desconectarse y darse de baja? ¿Cómo hacemos que las 20 estaciones de Docker se den de alta solas?
+- ¿Cómo pruebo el Registry con Postman? ¿Dónde se le dice que confíe en nuestro certificado?
+
+---
+
+## 20. Canal seguro y autenticación en Central (Carlos)
+- ¿Cómo convertimos el socket de Central en un socket TLS y hacemos que el Monitor solo confíe en nuestro certificado?
+- ¿Cómo comprueba Central el token? ¿Qué responde si la estación no está registrada, si el token ha caducado o si ya está conectada?
+- Tras autenticarse, Central entrega la clave de cifrado. ¿Cómo le llega del Monitor al Engine sin escribirla en ningún fichero ni log?
+
+---
+
+## 21. Cifrado de los mensajes (Carlos)
+- ¿Qué algoritmo de cifrado simétrico conviene para los mensajes de Kafka entre Central y las estaciones? ¿Por qué AES-GCM y no AES-CBC? ¿Para qué sirven el IV y los datos asociados (AAD)?
+- ¿Cómo detectamos que una clave ha cambiado en un solo extremo y lo mostramos en el Engine, en Central y en el Front? ¿Cómo se recupera el sistema cuando la clave vuelve a ser la correcta?
+- ¿Cómo simulamos desde el menú del Engine una clave cambiada para enseñarlo en la corrección?
+
+---
+
+## 22. Revocación de claves (Carlos)
+- ¿Qué tiene que pasar al revocar las claves de una estación que está regando? ¿Cómo entiende Central los últimos mensajes del Engine si la clave ya se ha borrado?
+- ¿Cómo se entera el Monitor de la revocación y cómo obtiene una clave nueva desde su menú?
+
+---
+
+## 23. Git, Docker y Postman (Carlos)
+- Para crear la rama `release2`, ¿se hace con `git branch` y `git checkout`?
+- Mi compañero ha subido sus commits y ahora no me deja hacer push. ¿Cómo junto su trabajo con el mío sin perder nada?
+- Me he dejado un fichero en el último commit. ¿Cómo lo añado sin hacer otro commit?
+- ¿Cómo extraigo un zip con cambios encima de la carpeta del repositorio, sustituyendo los ficheros?
+- PowerShell da un error con `<CONTRASEÑA>` y no reconoce `keytool`. ¿Cómo genero el certificado con Docker?
+- ¿Funciona el certificado en la terminal de PowerShell de Visual Studio Code?
+- El compose dice que el contenedor `kafka` ya existe y que un volumen no está definido. ¿Qué está pasando?
+- ¿Cómo pruebo todo en local si los `.env` del repositorio apuntan a la IP de AWS?
+- ¿Cómo paro todos los contenedores para que no sigan en segundo plano?
+- ¿Dónde está la configuración de Postman y cómo importo una colección?
+
+---
+
+## 24. Revisión final y extras (Carlos)
+- Después de aplicar cada capa: revisa los cambios que he subido al repositorio y comprueba que están todos antes de pasar a la siguiente.
+- ¿Falta algo de la parte de mi compañero?
+- Haz una revisión general de la práctica: comprueba que mi parte y la de mi compañero son coherentes y que se cumplen todos los puntos de la guía de corrección.
+- Ordena en el plan las tareas pendientes por prioridad.
+- ¿Qué extras opcionales (seguridad de Kafka, certificado de la estación, autenticación por REST) merece la pena hacer con el tiempo que queda?
+- Prepárame la identificación de las estaciones ante el Registry con un certificado autofirmado y la seguridad de Kafka (SSL, SASL y ACL), que se puedan activar sin romper lo que ya funciona. Si la ubicación de una estación cambia, ¿cómo afecta al certificado?
